@@ -1,0 +1,47 @@
+[package]
+name = "policy-registry"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+alloy-primitives = "1.5.7"
+alloy-sol-types = "1.5.7"
+# PINNED EXACTLY. stylus-sdk 0.10.8 declares a dependency on stylus-test 0.10.8,
+# which was never published to crates.io (0.10.7 is the newest). Allowing the minor
+# bump makes `cargo test` unresolvable. Do not relax this to "0.10.7" without
+# checking that stylus-test has caught up.
+stylus-sdk = "=0.10.7"
+
+# `stylus_sdk::testing::TestVM` lives behind a feature flag the template does not
+# enable, so `cargo test` fails out of the box. This is what lets the deny-path
+# tests (expired / revoked / wrong agent / out of scope) run locally without
+# deploying anything.
+[dev-dependencies]
+stylus-sdk = { version = "=0.10.7", features = ["stylus-test"] }
+
+[lib]
+crate-type = ["lib", "cdylib"]
+
+[features]
+default = ["mini-alloc"]
+export-abi = ["stylus-sdk/export-abi"]
+debug = ["stylus-sdk/debug"]
+mini-alloc = ["stylus-sdk/mini-alloc"]
+contract-client-gen = []
+
+[profile.release]
+codegen-units = 1
+strip = true
+lto = true
+panic = "abort"
+
+# Stylus contracts have a ~24 KB limit and this one is close to it. Measured sizes
+# for the full PolicyRegistry, all with lto + codegen-units=1:
+#
+#   opt-level = 3     21.0 KB
+#   opt-level = "s"   19.9 KB   <- best
+#   opt-level = "z"   24.8 KB   (over budget, splits into 2 fragments)
+#
+# "z" being the largest is counterintuitive but reproducible: it blocks the inlining
+# that LTO then uses to delete whole code paths. Re-measure before changing this.
+opt-level = "s"
