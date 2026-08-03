@@ -1,4 +1,24 @@
 node_modules/
 .env
+.env.local
 dist/
 build/
+
+# secrets & caches
+.cache/
+*.log
+
+# foundry
+contracts/out/
+contracts/cache/
+contracts/broadcast/
+
+# rust / stylus
+target/
+
+# next
+web/.next/
+demo-project/
+
+# personal claude code settings
+.claude/settings.local.json
