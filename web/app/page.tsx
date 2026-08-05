@@ -1,16 +1,24 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { useAccount, useConnect, useDisconnect, useReadContract, useSignMessage, useWriteContract, usePublicClient } from 'wagmi';
+import {
+  useAccount,
+  useConnect,
+  useDisconnect,
+  useReadContract,
+  useSignMessage,
+  useWriteContract,
+  usePublicClient,
+  useWatchContractEvent,
+} from 'wagmi';
 import { useWaitForTransactionReceipt } from 'wagmi';
 import type { Address, Hex } from 'viem';
 import {
   REGISTRY,
   REGISTRY_ABI,
-  PROJECT_ID,
-  DEMO_AGENT,
   ZERO32,
   explorer,
+  fetchConfig,
   fetchProject,
   type ProjectFile,
 } from '@/lib/chain';
@@ -28,18 +36,31 @@ export default function Console() {
   const [files, setFiles] = useState<ProjectFile[]>([]);
   const [projectName, setProjectName] = useState('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [agent, setAgent] = useState<string>(DEMO_AGENT ?? '');
+  const [agent, setAgent] = useState<string>('');
+  const [projectId, setProjectId] = useState<Hex | null>(null);
   const [minutes, setMinutes] = useState(10);
   const [error, setError] = useState<string | null>(null);
   const [unlocking, setUnlocking] = useState(false);
   const [expiresAt, setExpiresAt] = useState<number | null>(null);
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
 
+  // Ask the gatekeeper which project is live, rather than trusting a build-time
+  // value that `npm run seed` silently invalidates.
+  useEffect(() => {
+    fetchConfig()
+      .then((cfg) => {
+        setProjectId(cfg.projectId);
+        setAgent((a) => a || cfg.demoAgent || '');
+      })
+      .catch((e) => setError((e as Error).message));
+  }, []);
+
   const { data: owner } = useReadContract({
     address: REGISTRY,
     abi: REGISTRY_ABI,
     functionName: 'getProjectOwner',
-    args: [PROJECT_ID],
+    args: [projectId!],
+    query: { enabled: !!projectId },
   });
 
   const agentValid = /^0x[a-fA-F0-9]{40}$/.test(agent);
@@ -47,16 +68,82 @@ export default function Console() {
     address: REGISTRY,
     abi: REGISTRY_ABI,
     functionName: 'getActiveGrant',
-    args: [PROJECT_ID, agent as Address],
-    query: { enabled: agentValid, refetchInterval: 4000 },
+    args: [projectId!, agent as Address],
+    query: { enabled: agentValid && !!projectId, refetchInterval: 4000 },
   });
 
   const activeGrant = grantId && grantId !== ZERO32 ? (grantId as Hex) : null;
   const isOwner = !!owner && !!address && (owner as string).toLowerCase() === address.toLowerCase();
 
-  const { writeContractAsync, data: txHash, isPending: signing } = useWriteContract();
+  /**
+   * Revocation is a flag on the grant, not a deletion — deleting would orphan the
+   * audit entries that reference it. So `getActiveGrant` keeps returning a revoked
+   * grant's id, and the contract exposes no getter for the flag itself. Tracking
+   * PermissionRevoked events is how the UI learns a grant is dead without a redeploy.
+   */
+  const [revokedGrants, setRevokedGrants] = useState<Set<string>>(new Set());
+  const markRevoked = (id: Hex) => setRevokedGrants((prev) => new Set(prev).add(id.toLowerCase()));
+
+  useEffect(() => {
+    if (!publicClient || !projectId) return;
+    let cancelled = false;
+    (async () => {
+      const latest = await publicClient.getBlockNumber();
+      const logs = await publicClient.getContractEvents({
+        address: REGISTRY,
+        abi: REGISTRY_ABI,
+        eventName: 'PermissionRevoked',
+        args: { project_id: projectId },
+        fromBlock: latest > 90_000n ? latest - 90_000n : 0n,
+      });
+      if (cancelled) return;
+      setRevokedGrants(new Set(logs.map((l) => (l.args.grant_id as Hex).toLowerCase())));
+    })().catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [publicClient, projectId]);
+
+  useWatchContractEvent({
+    address: REGISTRY,
+    abi: REGISTRY_ABI,
+    eventName: 'PermissionRevoked',
+    args: { project_id: projectId ?? undefined },
+    enabled: !!projectId,
+    onLogs: (logs) => logs.forEach((l) => markRevoked(l.args.grant_id as Hex)),
+  });
+
+  const isRevoked = !!activeGrant && revokedGrants.has(activeGrant.toLowerCase());
+
+  const { writeContractAsync, data: txHash, isPending: signing, reset: resetWrite } = useWriteContract();
   const { isLoading: mining } = useWaitForTransactionReceipt({ hash: txHash });
-  const busy = signing || mining;
+  // Guard on txHash explicitly: a wallet prompt that is dismissed rather than
+  // rejected leaves the mutation pending forever, which would disable the button
+  // for the rest of the session with no way to tell why.
+  const busy = signing || (!!txHash && mining);
+
+  /**
+   * Why the grant button is unavailable, in the user's terms. A greyed-out control
+   * with no explanation is unusable — during a demo it is indistinguishable from a
+   * broken app.
+   */
+  const blocked = busy
+    ? null
+    : !projectId
+      ? 'Waiting for the gatekeeper. Is it running on :8787?'
+      : !isConnected
+      ? 'Connect a wallet to grant access.'
+      : owner === undefined
+        ? 'Reading the project owner from the contract…'
+        : !isOwner
+          ? `Only the project owner can grant. Connect ${short(owner as string)}.`
+          : files.length === 0
+            ? 'Unlock the file list first.'
+            : selected.size === 0
+              ? 'Tick at least one file.'
+              : !agentValid
+                ? 'Enter a valid agent wallet address.'
+                : null;
 
   useEffect(() => {
     const t = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
@@ -80,13 +167,13 @@ export default function Console() {
   }, [publicClient, activeGrant]);
 
   const remaining = expiresAt ? expiresAt - now : null;
-  const live = activeGrant && remaining !== null && remaining > 0;
+  const live = activeGrant && !isRevoked && remaining !== null && remaining > 0;
 
   async function unlock() {
     setError(null);
     setUnlocking(true);
     try {
-      const data = await fetchProject(address!, (message) => signMessageAsync({ message }));
+      const data = await fetchProject(projectId!, address!, (message) => signMessageAsync({ message }));
       setFiles(data.files);
       setProjectName(data.projectName);
       setSelected(new Set(data.files.filter((f) => f.path.startsWith('src/auth')).map((f) => f.path)));
@@ -94,6 +181,27 @@ export default function Console() {
       setError((e as Error).message);
     } finally {
       setUnlocking(false);
+    }
+  }
+
+  /**
+   * Fee overrides read from the chain, with headroom.
+   *
+   * Wallets estimate Arbitrum's base fee poorly and cache the result, which produces
+   * "max fee per gas less than block base fee" — the transaction is signed but can
+   * never be included. Quoting the live base fee with a 3x ceiling avoids depending
+   * on the wallet's guess. Arbitrum fees are tiny, so the headroom costs nothing:
+   * the ceiling is a maximum, not an amount spent.
+   */
+  async function fees() {
+    if (!publicClient) return {};
+    try {
+      const { maxFeePerGas, maxPriorityFeePerGas } = await publicClient.estimateFeesPerGas();
+      return maxFeePerGas
+        ? { maxFeePerGas: maxFeePerGas * 3n, maxPriorityFeePerGas: maxPriorityFeePerGas ?? 0n }
+        : {};
+    } catch {
+      return {};
     }
   }
 
@@ -107,7 +215,8 @@ export default function Console() {
         address: REGISTRY,
         abi: REGISTRY_ABI,
         functionName: 'grantPermission',
-        args: [PROJECT_ID, agent as Address, ids, BigInt(Math.floor(Date.now() / 1000) + minutes * 60)],
+        args: [projectId!, agent as Address, ids, BigInt(Math.floor(Date.now() / 1000) + minutes * 60)],
+        ...(await fees()),
       });
       await refetchGrant();
     } catch (e) {
@@ -123,7 +232,12 @@ export default function Console() {
         abi: REGISTRY_ABI,
         functionName: 'revokePermission',
         args: [activeGrant!],
+        ...(await fees()),
       });
+      // Reflect it immediately rather than waiting for the event to be indexed —
+      // on stage, a revoke that appears to do nothing for several seconds reads as
+      // a broken product.
+      markRevoked(activeGrant!);
       await refetchGrant();
     } catch (e) {
       setError((e as Error).message.split('\n')[0]);
@@ -277,14 +391,28 @@ export default function Console() {
 
                   <button
                     onClick={grant}
-                    disabled={busy || !agentValid || selected.size === 0 || !isOwner}
+                    disabled={busy || blocked !== null}
                     className="w-full bg-accent py-2.5 font-mono text-[12px] tracking-[0.1em] text-white uppercase transition-opacity hover:opacity-90 disabled:opacity-40"
                   >
                     {busy ? 'Confirming…' : `Grant ${selected.size} file${selected.size === 1 ? '' : 's'}`}
                   </button>
-                  <p className="font-mono text-[11px] leading-relaxed text-slate">
-                    Granting replaces the agent&rsquo;s previous access with exactly what is ticked above.
-                  </p>
+
+                  {blocked ? (
+                    <p className="font-mono text-[11px] leading-relaxed text-deny">{blocked}</p>
+                  ) : (
+                    <p className="font-mono text-[11px] leading-relaxed text-slate">
+                      Granting replaces the agent&rsquo;s previous access with exactly what is ticked above.
+                    </p>
+                  )}
+
+                  {busy && (
+                    <button
+                      onClick={() => resetWrite()}
+                      className="w-full font-mono text-[11px] text-slate underline-offset-2 hover:text-accent hover:underline"
+                    >
+                      Stuck on &ldquo;Confirming&rdquo;? Reset the pending transaction.
+                    </button>
+                  )}
                 </div>
               </>
             )}
@@ -297,7 +425,11 @@ export default function Console() {
             </h2>
             {!live ? (
               <p className="font-mono text-[13px] text-slate">
-                {activeGrant ? 'Expired or revoked — the agent is denied.' : 'None. Every request is denied.'}
+                {!activeGrant
+                  ? 'None. Every request is denied.'
+                  : isRevoked
+                    ? 'Revoked. The agent is denied on its next read.'
+                    : 'Expired. The agent is denied on its next read.'}
               </p>
             ) : (
               <div className="border border-ink bg-surface p-4">
@@ -321,7 +453,7 @@ export default function Console() {
         </div>
 
         {/* ---- the ledger ---- */}
-        <Ledger files={files} />
+        <Ledger files={files} projectId={projectId} />
       </div>
     </main>
   );

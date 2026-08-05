@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { usePublicClient, useWatchContractEvent } from 'wagmi';
 import type { Hex } from 'viem';
-import { REGISTRY, REGISTRY_ABI, PROJECT_ID, explorer, type ProjectFile } from '@/lib/chain';
+import { REGISTRY, REGISTRY_ABI, explorer, type ProjectFile } from '@/lib/chain';
 
 export interface Decision {
   key: string;
@@ -22,9 +22,10 @@ export interface Decision {
  * because a denial IS the product working. That inversion is the whole visual idea:
  * the thing most dashboards hide is the thing this one is proudest of.
  */
-export function Ledger({ files }: { files: ProjectFile[] }) {
+export function Ledger({ files, projectId }: { files: ProjectFile[]; projectId: Hex | null }) {
   const publicClient = usePublicClient();
   const [decisions, setDecisions] = useState<Decision[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const seen = useRef(new Set<string>());
 
   const pathFor = (fileId: Hex) =>
@@ -39,7 +40,7 @@ export function Ledger({ files }: { files: ProjectFile[] }) {
 
   // Backfill so the ledger is never empty on load — a blank ledger reads as broken.
   useEffect(() => {
-    if (!publicClient) return;
+    if (!publicClient || !projectId) return;
     let cancelled = false;
     (async () => {
       const latest = await publicClient.getBlockNumber();
@@ -47,7 +48,7 @@ export function Ledger({ files }: { files: ProjectFile[] }) {
         address: REGISTRY,
         abi: REGISTRY_ABI,
         eventName: 'AccessRequested',
-        args: { project_id: PROJECT_ID },
+        args: { project_id: projectId },
         fromBlock: latest > 90_000n ? latest - 90_000n : 0n,
       });
       if (cancelled) return;
@@ -62,17 +63,23 @@ export function Ledger({ files }: { files: ProjectFile[] }) {
           fresh: false,
         })),
       );
-    })().catch(() => {});
+    })().catch((e) => {
+      // Never swallow this. An empty ledger and a failed query look identical on
+      // screen, and "0 decisions" during a demo is the worst possible ambiguity.
+      if (!cancelled) setLoadError((e as Error).message.split('\n')[0]);
+      console.error('[ledger] backfill failed', e);
+    });
     return () => {
       cancelled = true;
     };
-  }, [publicClient]);
+  }, [publicClient, projectId]);
 
   useWatchContractEvent({
     address: REGISTRY,
     abi: REGISTRY_ABI,
     eventName: 'AccessRequested',
-    args: { project_id: PROJECT_ID },
+    args: { project_id: projectId ?? undefined },
+    enabled: !!projectId,
     onLogs: (logs) =>
       add(
         logs.map((l) => ({
@@ -106,7 +113,11 @@ export function Ledger({ files }: { files: ProjectFile[] }) {
         </div>
       </header>
 
-      {decisions.length === 0 ? (
+      {loadError ? (
+        <p className="border-l-2 border-deny bg-surface px-4 py-3 font-mono text-[13px] text-deny">
+          Could not read the ledger from Arbitrum: {loadError}
+        </p>
+      ) : decisions.length === 0 ? (
         <p className="font-mono text-[13px] text-slate">
           No requests yet. Point an agent at this project and its attempts appear here.
         </p>

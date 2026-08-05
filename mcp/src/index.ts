@@ -79,10 +79,28 @@ async function call(path: string, params: Record<string, string>) {
   return { status: res.status, body: (await res.json()) as Record<string, string> };
 }
 
-function projectOf(supplied?: string): Hex {
-  const id = (supplied || PROJECT_ID) as Hex | undefined;
-  if (!id) throw new Error('No project id. Set PROMPTSHIELD_PROJECT_ID or pass projectId.');
-  return id;
+/**
+ * Which project to talk to, resolved at call time from the gatekeeper.
+ *
+ * Deliberately NOT read once from the environment at startup: `npm run seed` mints a
+ * new project and rewrites .env, but this process was launched by the AI client and
+ * keeps whatever value existed then. The agent would go on asking about a project
+ * nobody grants against, and every read would be denied for no visible reason.
+ * The env var remains a fallback for running without a gatekeeper config endpoint.
+ */
+async function projectOf(supplied?: string): Promise<Hex> {
+  if (supplied) return supplied as Hex;
+  try {
+    const res = await fetch(`${GATEKEEPER}/config`);
+    if (res.ok) {
+      const { projectId } = (await res.json()) as { projectId: Hex | null };
+      if (projectId) return projectId;
+    }
+  } catch {
+    /* fall through to the env value */
+  }
+  if (!PROJECT_ID) throw new Error('No project id. Is the gatekeeper running, and has `npm run seed` been run?');
+  return PROJECT_ID;
 }
 
 // ---------------------------------------------------------------------------
@@ -100,7 +118,7 @@ server.registerTool(
     inputSchema: { projectId: z.string().optional().describe('Project id. Defaults to the configured project.') },
   },
   async ({ projectId }) => {
-    const { status, body } = await call('/files', { projectId: projectOf(projectId) });
+    const { status, body } = await call('/files', { projectId: await projectOf(projectId) });
     if (status !== 200) {
       return { content: [{ type: 'text', text: body.error ?? `gatekeeper error ${status}` }], isError: true };
     }
@@ -132,7 +150,7 @@ server.registerTool(
     },
   },
   async ({ path, projectId }) => {
-    const { status, body } = await call('/file', { projectId: projectOf(projectId), path });
+    const { status, body } = await call('/file', { projectId: await projectOf(projectId), path });
     if (status !== 200) {
       // Surfaced as text rather than thrown: a denial is an expected outcome the
       // model should relay to the user, not an error to retry.

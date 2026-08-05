@@ -97,6 +97,19 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     return send(res, 200, { ok: true, registry, relayer: relayer.address, pendingAudits: audit.pending });
   }
 
+  // The dashboard reads the active project from here at runtime rather than baking
+  // it in at build time. `npm run seed` mints a new project and rewrites .env, and a
+  // build-time value silently leaves the UI pointed at the previous project — the UI
+  // and the agent then disagree about which project they are talking about, and
+  // grants appear to do nothing.
+  if (url.pathname === '/config') {
+    return send(res, 200, {
+      registry,
+      projectId: process.env.PROMPTSHIELD_PROJECT_ID ?? null,
+      demoAgent: process.env.DEMO_AGENT_ADDRESS ?? null,
+    });
+  }
+
   if (req.method === 'POST' && url.pathname === '/auth/nonce') {
     const { address } = await readJson(req);
     if (!address) return send(res, 400, { error: 'address is required' });

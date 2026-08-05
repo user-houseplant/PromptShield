@@ -21,9 +21,23 @@ export const wagmiConfig = createConfig({
 });
 
 export const REGISTRY = process.env.NEXT_PUBLIC_POLICY_REGISTRY_ADDRESS as Address;
-export const PROJECT_ID = process.env.NEXT_PUBLIC_PROJECT_ID as Hex;
 export const GATEKEEPER = (process.env.NEXT_PUBLIC_GATEKEEPER_URL || 'http://localhost:8787').replace(/\/$/, '');
-export const DEMO_AGENT = process.env.NEXT_PUBLIC_DEMO_AGENT_ADDRESS as Address | undefined;
+
+/**
+ * Which project the dashboard is looking at, asked at runtime.
+ *
+ * `npm run seed` mints a new project and rewrites .env. A build-time constant would
+ * leave the UI on the previous project until the dev server restarts — the dashboard
+ * and the agent then silently disagree, grants land on a project nobody is reading,
+ * and everything looks broken for no visible reason.
+ */
+export async function fetchConfig(): Promise<{ projectId: Hex; demoAgent?: Address }> {
+  const res = await fetch(`${GATEKEEPER}/config`);
+  if (!res.ok) throw new Error(`gatekeeper /config returned ${res.status}`);
+  const cfg = (await res.json()) as { projectId: Hex | null; demoAgent: Address | null };
+  if (!cfg.projectId) throw new Error('No project registered yet. Run `npm run seed` in gatekeeper/.');
+  return { projectId: cfg.projectId, demoAgent: cfg.demoAgent ?? undefined };
+}
 export const ZERO32 = `0x${'0'.repeat(64)}` as Hex;
 export const explorer = (path: string) => `https://sepolia.arbiscan.io/${path}`;
 
@@ -120,6 +134,7 @@ export interface ProjectFile {
  * signature, the same handshake the AI agent uses.
  */
 export async function fetchProject(
+  projectId: Hex,
   address: Address,
   signMessage: (message: string) => Promise<string>,
 ): Promise<{ projectName: string; files: ProjectFile[] }> {
@@ -141,7 +156,7 @@ export async function fetchProject(
   if (!verifyRes.ok) throw new Error((await verifyRes.json()).error);
   const { token } = await verifyRes.json();
 
-  const projectRes = await fetch(`${GATEKEEPER}/project?projectId=${PROJECT_ID}`, {
+  const projectRes = await fetch(`${GATEKEEPER}/project?projectId=${projectId}`, {
     headers: { authorization: `Bearer ${token}` },
   });
   if (!projectRes.ok) throw new Error((await projectRes.json()).error);
