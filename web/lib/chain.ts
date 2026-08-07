@@ -1,4 +1,4 @@
-import { http, createConfig } from 'wagmi';
+import { http, fallback, createConfig } from 'wagmi';
 import { arbitrumSepolia } from 'wagmi/chains';
 import { injected } from '@wagmi/core';
 import type { Address, Hex } from 'viem';
@@ -16,7 +16,13 @@ import type { Address, Hex } from 'viem';
 export const wagmiConfig = createConfig({
   chains: [arbitrumSepolia],
   connectors: [injected()],
-  transports: { [arbitrumSepolia.id]: http() },
+  transports: {
+    [arbitrumSepolia.id]: fallback([
+      http('https://sepolia-rollup.arbitrum.io/rpc'),
+      http('https://arbitrum-sepolia.blockpi.network/v1/rpc/public'),
+      http('https://rpc.ankr.com/arbitrum_sepolia'),
+    ]),
+  },
   ssr: true,
 });
 
@@ -31,12 +37,12 @@ export const GATEKEEPER = (process.env.NEXT_PUBLIC_GATEKEEPER_URL || 'http://loc
  * and the agent then silently disagree, grants land on a project nobody is reading,
  * and everything looks broken for no visible reason.
  */
-export async function fetchConfig(): Promise<{ projectId: Hex; demoAgent?: Address }> {
+export async function fetchConfig(): Promise<{ projectId: Hex; demoAgent?: Address; registry?: Address }> {
   const res = await fetch(`${GATEKEEPER}/config`);
   if (!res.ok) throw new Error(`gatekeeper /config returned ${res.status}`);
-  const cfg = (await res.json()) as { projectId: Hex | null; demoAgent: Address | null };
+  const cfg = (await res.json()) as { registry?: Address; projectId: Hex | null; demoAgent: Address | null };
   if (!cfg.projectId) throw new Error('No project registered yet. Run `npm run seed` in gatekeeper/.');
-  return { projectId: cfg.projectId, demoAgent: cfg.demoAgent ?? undefined };
+  return { projectId: cfg.projectId, demoAgent: cfg.demoAgent ?? undefined, registry: cfg.registry };
 }
 export const ZERO32 = `0x${'0'.repeat(64)}` as Hex;
 export const explorer = (path: string) => `https://sepolia.arbiscan.io/${path}`;

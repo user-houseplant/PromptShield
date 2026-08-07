@@ -10,7 +10,9 @@ import {
   useWriteContract,
   usePublicClient,
   useWatchContractEvent,
+  useSwitchChain,
 } from 'wagmi';
+import { arbitrumSepolia } from 'wagmi/chains';
 import { useWaitForTransactionReceipt } from 'wagmi';
 import type { Address, Hex } from 'viem';
 import {
@@ -26,14 +28,21 @@ import {
 } from '@/lib/chain';
 import { Ledger } from './Ledger';
 import { Requests } from './Requests';
+import { motion, AnimatePresence } from 'framer-motion';
+import { ArrowRightCircle, Zap, LockKeyhole, Fingerprint, Menu, X, BookOpen, HelpCircle, Shield, FileText, Activity } from 'lucide-react';
 
 const short = (v?: string, head = 6, tail = 4) => (v ? `${v.slice(0, head)}…${v.slice(-tail)}` : '');
 
-export default function Console() {
-  const { address, isConnected } = useAccount();
-  const { connect, connectors, isPending: connecting } = useConnect();
+export default function Home() {
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [docsOpen, setDocsOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+
+  const { address, isConnected, chainId } = useAccount();
+  const { connectAsync, connectors, isPending: connecting } = useConnect();
   const { disconnect } = useDisconnect();
   const { signMessageAsync } = useSignMessage();
+  const { switchChainAsync } = useSwitchChain();
   const publicClient = usePublicClient();
 
   const [files, setFiles] = useState<ProjectFile[]>([]);
@@ -49,54 +58,61 @@ export default function Console() {
   const [unlocking, setUnlocking] = useState(false);
   const [expiresAt, setExpiresAt] = useState<number | null>(null);
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
+  const [registryAddress, setRegistryAddress] = useState<Address>(REGISTRY);
 
-  // Ask the gatekeeper which project is live, rather than trusting a build-time
-  // value that `npm run seed` silently invalidates.
+  async function handleConnect() {
+    setError(null);
+    if (!connectors.length || !connectors[0]) {
+      setError('No Web3 wallet extension detected. Please install MetaMask in your browser.');
+      return;
+    }
+    try {
+      await connectAsync({ connector: connectors[0] });
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
   useEffect(() => {
     fetchConfig()
       .then((cfg) => {
         setProjectId(cfg.projectId);
         setAgent((a) => a || cfg.demoAgent || '');
+        if (cfg.registry) setRegistryAddress(cfg.registry);
       })
       .catch((e) => setError((e as Error).message));
   }, []);
 
   const { data: owner } = useReadContract({
-    address: REGISTRY,
+    address: registryAddress,
     abi: REGISTRY_ABI,
     functionName: 'getProjectOwner',
     args: [projectId!],
-    query: { enabled: !!projectId },
+    query: { enabled: !!projectId && !!registryAddress },
   });
 
   const agentValid = /^0x[a-fA-F0-9]{40}$/.test(agent);
   const { data: grantId, refetch: refetchGrant } = useReadContract({
-    address: REGISTRY,
+    address: registryAddress,
     abi: REGISTRY_ABI,
     functionName: 'getActiveGrant',
     args: [projectId!, agent as Address],
-    query: { enabled: agentValid && !!projectId, refetchInterval: 4000 },
+    query: { enabled: agentValid && !!projectId && !!registryAddress, refetchInterval: 4000 },
   });
 
   const activeGrant = grantId && grantId !== ZERO32 ? (grantId as Hex) : null;
   const isOwner = !!owner && !!address && (owner as string).toLowerCase() === address.toLowerCase();
 
-  /**
-   * Revocation is a flag on the grant, not a deletion — deleting would orphan the
-   * audit entries that reference it. So `getActiveGrant` keeps returning a revoked
-   * grant's id, and the contract exposes no getter for the flag itself. Tracking
-   * PermissionRevoked events is how the UI learns a grant is dead without a redeploy.
-   */
   const [revokedGrants, setRevokedGrants] = useState<Set<string>>(new Set());
   const markRevoked = (id: Hex) => setRevokedGrants((prev) => new Set(prev).add(id.toLowerCase()));
 
   useEffect(() => {
-    if (!publicClient || !projectId) return;
+    if (!publicClient || !projectId || !registryAddress) return;
     let cancelled = false;
     (async () => {
       const latest = await publicClient.getBlockNumber();
       const logs = await publicClient.getContractEvents({
-        address: REGISTRY,
+        address: registryAddress,
         abi: REGISTRY_ABI,
         eventName: 'PermissionRevoked',
         args: { project_id: projectId },
@@ -108,45 +124,36 @@ export default function Console() {
     return () => {
       cancelled = true;
     };
-  }, [publicClient, projectId]);
+  }, [publicClient, projectId, registryAddress]);
 
   useWatchContractEvent({
-    address: REGISTRY,
+    address: registryAddress,
     abi: REGISTRY_ABI,
     eventName: 'PermissionRevoked',
     args: { project_id: projectId ?? undefined },
-    enabled: !!projectId,
+    enabled: !!projectId && !!registryAddress,
     onLogs: (logs) => logs.forEach((l) => markRevoked(l.args.grant_id as Hex)),
   });
 
   const isRevoked = !!activeGrant && revokedGrants.has(activeGrant.toLowerCase());
-
   const { writeContractAsync, data: txHash, isPending: signing, reset: resetWrite } = useWriteContract();
   const { isLoading: mining } = useWaitForTransactionReceipt({ hash: txHash });
-  // Guard on txHash explicitly: a wallet prompt that is dismissed rather than
-  // rejected leaves the mutation pending forever, which would disable the button
-  // for the rest of the session with no way to tell why.
   const busy = signing || (!!txHash && mining);
 
-  /**
-   * Why the grant button is unavailable, in the user's terms. A greyed-out control
-   * with no explanation is unusable — during a demo it is indistinguishable from a
-   * broken app.
-   */
   const blocked = busy
     ? null
     : !projectId
-      ? 'Waiting for the gatekeeper. Is it running on :8787?'
+      ? 'Waiting for Gatekeeper backend. Is it running on :8787?'
       : !isConnected
-      ? 'Connect a wallet to grant access.'
+      ? 'Connect a wallet to manage permissions.'
       : owner === undefined
-        ? 'Reading the project owner from the contract…'
+        ? 'Reading project owner from smart contract…'
         : !isOwner
-          ? `Only the project owner can grant. Connect ${short(owner as string)}.`
+          ? `Only project owner can grant. Connect ${short(owner as string)}.`
           : files.length === 0
             ? 'Unlock the file list first.'
             : selected.size === 0
-              ? 'Tick at least one file.'
+              ? 'Select at least one file to grant.'
               : !agentValid
                 ? 'Enter a valid agent wallet address.'
                 : null;
@@ -156,13 +163,12 @@ export default function Console() {
     return () => clearInterval(t);
   }, []);
 
-  // Expiry lives in the grant event rather than a getter, so read it from the log.
   useEffect(() => {
-    if (!publicClient || !activeGrant) return setExpiresAt(null);
+    if (!publicClient || !activeGrant || !registryAddress) return setExpiresAt(null);
     (async () => {
       const latest = await publicClient.getBlockNumber();
       const logs = await publicClient.getContractEvents({
-        address: REGISTRY,
+        address: registryAddress,
         abi: REGISTRY_ABI,
         eventName: 'PermissionGranted',
         args: { grant_id: activeGrant },
@@ -170,10 +176,12 @@ export default function Console() {
       });
       setExpiresAt(logs.length ? Number(logs[logs.length - 1].args.expires_at) : null);
     })().catch(() => setExpiresAt(null));
-  }, [publicClient, activeGrant]);
+  }, [publicClient, activeGrant, registryAddress]);
 
   const remaining = expiresAt ? expiresAt - now : null;
   const live = activeGrant && !isRevoked && remaining !== null && remaining > 0;
+  const initialDuration = minutes * 60;
+  const progressPercent = live && remaining ? Math.min(100, Math.max(0, (remaining / initialDuration) * 100)) : 0;
 
   async function unlock() {
     setError(null);
@@ -204,13 +212,16 @@ export default function Console() {
     setError(null);
     setApproving(request.id);
     try {
+      if (chainId !== arbitrumSepolia.id && switchChainAsync) {
+        await switchChainAsync({ chainId: arbitrumSepolia.id });
+      }
       const { files: current } = await fetchScope(projectId, request.agent, token);
       const keep = new Set(current);
       const ids = files.filter((f) => keep.has(f.path)).map((f) => f.fileId);
       if (!ids.includes(request.fileId)) ids.push(request.fileId);
 
       await writeContractAsync({
-        address: REGISTRY,
+        address: registryAddress,
         abi: REGISTRY_ABI,
         functionName: 'grantPermission',
         args: [projectId, request.agent, ids, BigInt(Math.floor(Date.now() / 1000) + minutes * 60)],
@@ -257,11 +268,12 @@ export default function Console() {
   async function grant() {
     setError(null);
     try {
-      // D2: a grant REPLACES the previous one, so the complete current selection is
-      // always sent. Sending only newly-ticked files would silently revoke the rest.
+      if (chainId !== arbitrumSepolia.id && switchChainAsync) {
+        await switchChainAsync({ chainId: arbitrumSepolia.id });
+      }
       const ids = files.filter((f) => selected.has(f.path)).map((f) => f.fileId);
       await writeContractAsync({
-        address: REGISTRY,
+        address: registryAddress,
         abi: REGISTRY_ABI,
         functionName: 'grantPermission',
         args: [projectId!, agent as Address, ids, BigInt(Math.floor(Date.now() / 1000) + minutes * 60)],
@@ -276,16 +288,16 @@ export default function Console() {
   async function revoke() {
     setError(null);
     try {
+      if (chainId !== arbitrumSepolia.id && switchChainAsync) {
+        await switchChainAsync({ chainId: arbitrumSepolia.id });
+      }
       await writeContractAsync({
-        address: REGISTRY,
+        address: registryAddress,
         abi: REGISTRY_ABI,
         functionName: 'revokePermission',
         args: [activeGrant!],
         ...(await fees()),
       });
-      // Reflect it immediately rather than waiting for the event to be indexed —
-      // on stage, a revoke that appears to do nothing for several seconds reads as
-      // a broken product.
       markRevoked(activeGrant!);
       await refetchGrant();
     } catch (e) {
@@ -303,218 +315,720 @@ export default function Console() {
     return [...byDir.entries()].sort(([a], [b]) => a.localeCompare(b));
   }, [files]);
 
+  const selectAll = () => setSelected(new Set(files.map((f) => f.path)));
+  const deselectAll = () => setSelected(new Set());
+
+  const navLinks = [
+    { label: 'Features', href: '#manifest' },
+    { label: 'Security', onClick: () => setDocsOpen(true) },
+    { label: 'Help', onClick: () => setHelpOpen(true) },
+  ];
+
+  const fadeUp = {
+    hidden: { opacity: 0, y: 28 },
+    visible: (i: number) => ({
+      opacity: 1,
+      y: 0,
+      // `as const` keeps this a 4-tuple. Widened to number[] it stops matching
+      // framer-motion's cubic-bezier Easing type and the production build fails.
+      transition: { delay: i * 0.15, duration: 0.6, ease: [0.22, 1, 0.36, 1] as const },
+    }),
+  };
+
   return (
-    <main className="mx-auto flex min-h-dvh max-w-[1180px] flex-col px-6 py-7">
-      <header className="mb-7 flex flex-wrap items-end justify-between gap-4 border-b-2 border-ink pb-4">
-        <div>
-          <h1 className="font-mono text-[26px] leading-none font-700 tracking-[-0.02em]">PromptShield</h1>
-          <p className="mt-2 max-w-xl text-[14px] text-slate">
-            Give an AI agent specific files for a set time. Everything else stays encrypted, and every attempt is
-            recorded on-chain.
+    <div className="relative w-full min-h-screen font-body text-[#192837] overflow-x-hidden bg-[#F2F2EE]">
+      {/* Fullscreen Hero Section Container with Visible Background Video */}
+      <section className="relative w-full h-screen overflow-hidden flex flex-col justify-between">
+        {/* Background Video (Layer 0) */}
+        <video
+          autoPlay
+          muted
+          loop
+          playsInline
+          className="absolute inset-0 z-0 object-cover w-full h-full pointer-events-none opacity-80"
+        >
+          <source
+            src="https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260518_003132_8b7edcb6-c64d-4a52-a9ca-879942e122ad.mp4"
+            type="video/mp4"
+          />
+        </video>
+
+        {/* Gradient Overlay for Text Readability & Smooth Transition */}
+        <div className="absolute inset-0 z-1 bg-gradient-to-b from-[#F2F2EE]/40 via-transparent to-[#F2F2EE] pointer-events-none" />
+
+        {/* Top Navbar */}
+        <header className="relative z-10 w-full max-w-[1280px] mx-auto px-5 sm:px-8 py-4 sm:py-5 flex items-center justify-between">
+          <a href="#" className="flex items-center gap-3">
+            <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" fill="none" overflow="visible" viewBox="0 0 256 256">
+              <path
+                d="M 64 128 L 64.5 128 L 32 95 L 0 64 L 0 0 L 64 0 L 128 64 L 128 64.5 L 161 32 L 192 0 L 256 0 L 256 64 L 192 128 L 128 128 L 128 192 L 96 223 L 63.5 256 L 0 256 L 0 192 Z M 256 192 L 224 223 L 191.5 256 L 128 256 L 128 192 L 192 128 L 256 128 Z"
+                fill="#192837"
+              />
+            </svg>
+            <span className="font-heading text-2xl font-bold tracking-tight text-[#192837]">PromptShield</span>
+          </a>
+
+          {/* Desktop Links */}
+          <nav className="hidden md:flex items-center gap-8">
+            {navLinks.map((item) => (
+              item.onClick ? (
+                <button
+                  key={item.label}
+                  onClick={item.onClick}
+                  className="text-sm font-medium text-[#192837] opacity-80 hover:opacity-100 transition-opacity cursor-pointer"
+                >
+                  {item.label}
+                </button>
+              ) : (
+                <a
+                  key={item.label}
+                  href={item.href}
+                  className="text-sm font-medium text-[#192837] opacity-80 hover:opacity-100 transition-opacity"
+                >
+                  {item.label}
+                </a>
+              )
+            ))}
+          </nav>
+
+          {/* Desktop Action Buttons */}
+          <div className="hidden md:flex items-center gap-3">
+            <div className="flex items-center gap-2 rounded-full bg-[#192837]/5 backdrop-blur-md border border-[#192837]/10 px-3.5 py-1.5 font-mono text-[12px] font-semibold text-[#192837]">
+              <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span>
+              Arbitrum Sepolia
+            </div>
+
+            {isConnected ? (
+              <button
+                onClick={() => disconnect()}
+                className="btn-accent px-5 py-2.5 text-sm font-semibold"
+              >
+                {short(address)}
+              </button>
+            ) : (
+              <button
+                onClick={handleConnect}
+                disabled={connecting}
+                className="btn-accent px-5 py-2.5 text-sm font-semibold"
+              >
+                {connecting ? 'Connecting…' : 'Start For Free'}
+              </button>
+            )}
+
+            <button
+              onClick={unlock}
+              className="btn-secondary px-5 py-2.5 text-sm font-semibold"
+            >
+              Sign In
+            </button>
+          </div>
+
+          {/* Mobile Hamburger Toggle */}
+          <button
+            onClick={() => setMobileMenuOpen(true)}
+            className="md:hidden p-2 text-[#192837] hover:opacity-80 transition-opacity"
+            aria-label="Open Menu"
+          >
+            <Menu size={28} />
+          </button>
+        </header>
+
+        {/* Hero Content Block */}
+        <main className="relative z-10 w-full max-w-[1280px] mx-auto px-5 sm:px-8 flex-1 flex flex-col justify-center" style={{ paddingTop: 'clamp(32px, 6vw, 64px)' }}>
+          <div className="max-w-[680px]">
+            {/* Hero Heading */}
+            <motion.h1
+              custom={0}
+              initial="hidden"
+              animate="visible"
+              variants={fadeUp}
+              className="font-heading text-[#192837] font-bold leading-[1.2] tracking-[-0.01em] mb-6"
+              style={{ fontSize: 'clamp(1.65rem, 5vw, 3.15rem)' }}
+            >
+              <span className="whitespace-nowrap inline-flex items-center gap-2">
+                <span>Lock Down Your AI Agents</span>
+                <span className="inline-flex items-center justify-center p-1.5 sm:p-2 rounded-xl bg-[#7342E2]/12 text-[#7342E2] align-middle shadow-xs">
+                  <LockKeyhole size={24} />
+                </span>
+              </span>
+              <br />
+              <span className="whitespace-nowrap inline-flex items-center gap-2">
+                <span>with Ironclad Security</span>
+                <span className="inline-flex items-center justify-center p-1.5 sm:p-2 rounded-xl bg-[#7342E2]/12 text-[#7342E2] align-middle shadow-xs">
+                  <Fingerprint size={24} />
+                </span>
+              </span>
+            </motion.h1>
+
+            {/* PromptShield Accurate Hero Subtext */}
+            <motion.p
+              custom={1}
+              initial="hidden"
+              animate="visible"
+              variants={fadeUp}
+              className="font-body text-[#192837] opacity-85 leading-[1.65] max-w-[560px] mb-8 font-medium"
+              style={{ fontSize: 'clamp(0.9rem, 2.5vw, 1.1rem)' }}
+            >
+              Give AI agents time-bound, file-level access to your repositories. Everything else stays encrypted with AES-256, and every access attempt is recorded immutably on Arbitrum.
+            </motion.p>
+
+            {/* Hero CTA Button */}
+            <motion.div custom={2} initial="hidden" animate="visible" variants={fadeUp}>
+              <button
+                onClick={() => {
+                  const el = document.getElementById('console');
+                  if (el) el.scrollIntoView({ behavior: 'smooth' });
+                  if (!isConnected) handleConnect();
+                }}
+                className="btn-accent cursor-pointer inline-flex items-center justify-between min-w-[210px] px-6 py-4 rounded-[50px] font-semibold text-white shadow-lg shadow-[#7342E2]/28 hover:scale-[1.04] hover:brightness-[1.1] active:scale-[0.96] transition-all gap-8"
+                style={{ fontSize: 'clamp(0.9rem, 2vw, 1rem)' }}
+              >
+                <span>Launch Console</span>
+                <ArrowRightCircle size={20} />
+              </button>
+            </motion.div>
+          </div>
+        </main>
+      </section>
+
+      {/* Mobile Drawer Sheet */}
+      <AnimatePresence>
+        {mobileMenuOpen && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setMobileMenuOpen(false)}
+              className="fixed inset-0 z-40 bg-[#192837]/35 backdrop-blur-sm"
+            />
+            <motion.div
+              initial={{ x: '100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '100%' }}
+              transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+              className="fixed right-0 top-0 z-50 h-[100dvh] w-[min(88vw,360px)] bg-[#CFC8C5] shadow-[-12px_0_48px_rgba(25,40,55,0.18)] p-6 flex flex-col justify-between"
+            >
+              <div>
+                <div className="flex items-center justify-between pb-4 border-b border-[#192837]/15">
+                  <div className="flex items-center gap-2.5">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" fill="none" viewBox="0 0 256 256">
+                      <path
+                        d="M 64 128 L 64.5 128 L 32 95 L 0 64 L 0 0 L 64 0 L 128 64 L 128 64.5 L 161 32 L 192 0 L 256 0 L 256 64 L 192 128 L 128 128 L 128 192 L 96 223 L 63.5 256 L 0 256 L 0 192 Z M 256 192 L 224 223 L 191.5 256 L 128 256 L 128 192 L 192 128 L 256 128 Z"
+                        fill="#192837"
+                      />
+                    </svg>
+                    <span className="font-heading text-xl font-bold text-[#192837]">PromptShield</span>
+                  </div>
+                  <button onClick={() => setMobileMenuOpen(false)} className="p-1 text-[#192837]">
+                    <X size={24} />
+                  </button>
+                </div>
+
+                <div className="mt-6 flex flex-col gap-4">
+                  {navLinks.map((item, i) => (
+                    item.onClick ? (
+                      <button
+                        key={item.label}
+                        onClick={() => {
+                          setMobileMenuOpen(false);
+                          item.onClick!();
+                        }}
+                        className="text-left text-lg font-medium text-[#192837] hover:opacity-70 transition-opacity"
+                      >
+                        {item.label}
+                      </button>
+                    ) : (
+                      <a
+                        key={item.label}
+                        href={item.href}
+                        onClick={() => setMobileMenuOpen(false)}
+                        className="text-lg font-medium text-[#192837] hover:opacity-70 transition-opacity"
+                      >
+                        {item.label}
+                      </a>
+                    )
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-3 pt-6 border-t border-[#192837]/15">
+                {isConnected ? (
+                  <button
+                    onClick={() => {
+                      disconnect();
+                      setMobileMenuOpen(false);
+                    }}
+                    className="btn-accent w-full py-3 text-sm font-semibold text-center"
+                  >
+                    {short(address)}
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => {
+                      handleConnect();
+                      setMobileMenuOpen(false);
+                    }}
+                    className="btn-accent w-full py-3 text-sm font-semibold text-center"
+                  >
+                    Start For Free
+                  </button>
+                )}
+                <button
+                  onClick={() => {
+                    unlock();
+                    setMobileMenuOpen(false);
+                  }}
+                  className="btn-secondary w-full py-3 text-sm font-semibold text-center"
+                >
+                  Sign In
+                </button>
+              </div>
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>
+
+      {/* Docs Drawer / Modal */}
+      <AnimatePresence>
+        {docsOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setDocsOpen(false)}
+              className="absolute inset-0 bg-[#192837]/40 backdrop-blur-sm"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 16 }}
+              transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+              className="relative z-10 w-full max-w-[640px] max-h-[85vh] overflow-y-auto rounded-3xl bg-white p-6 sm:p-8 shadow-2xl border border-[#192837]/10"
+            >
+              <div className="flex items-center justify-between pb-4 border-b border-[#192837]/10">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#7342E2] text-white">
+                    <BookOpen size={20} />
+                  </div>
+                  <div>
+                    <h3 className="font-heading text-xl font-bold text-[#192837]">Protocol Specifications</h3>
+                    <p className="text-xs font-mono text-[#192837]/60">PromptShield Architecture & Smart Contract</p>
+                  </div>
+                </div>
+                <button onClick={() => setDocsOpen(false)} className="p-1 text-[#192837]/60 hover:text-[#192837]">
+                  <X size={22} />
+                </button>
+              </div>
+
+              <div className="mt-6 space-y-5 text-sm text-[#192837]/80 leading-relaxed">
+                <div className="rounded-2xl bg-[#F2F2EE] p-4 space-y-2 border border-[#192837]/10">
+                  <h4 className="font-heading text-base font-bold text-[#192837] flex items-center gap-2">
+                    <Shield className="text-[#7342E2]" size={18} /> 1. AES-256 Client & Gatekeeper Encryption
+                  </h4>
+                  <p>
+                    All project repository files are encrypted locally before storage using AES-256-GCM. The Gatekeeper proxy server (running on <code>:8787</code>) verifies wallet signatures before streaming decrypted chunks to authorized AI agents.
+                  </p>
+                </div>
+
+                <div className="rounded-2xl bg-[#F2F2EE] p-4 space-y-2 border border-[#192837]/10">
+                  <h4 className="font-heading text-base font-bold text-[#192837] flex items-center gap-2">
+                    <Activity className="text-[#7342E2]" size={18} /> 2. Arbitrum Sepolia On-Chain Enforcement
+                  </h4>
+                  <p>
+                    Permissions are registered on the <strong>PolicyRegistry</strong> smart contract:
+                  </p>
+                  <code className="block rounded-xl bg-white p-2.5 font-mono text-[11px] font-bold text-[#192837] border border-[#192837]/10 break-all">
+                    {registryAddress}
+                  </code>
+                </div>
+
+                <div className="rounded-2xl bg-[#F2F2EE] p-4 space-y-2 border border-[#192837]/10">
+                  <h4 className="font-heading text-base font-bold text-[#192837] flex items-center gap-2">
+                    <FileText className="text-[#7342E2]" size={18} /> 3. Ephemeral Time-To-Live (TTL) Grants
+                  </h4>
+                  <p>
+                    Grants auto-expire after the chosen duration (5m, 10m, 30m, 60m). Repository owners can also execute immediate revocation transactions at any time.
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-6 pt-4 border-t border-[#192837]/10 text-right">
+                <button onClick={() => setDocsOpen(false)} className="btn-accent px-6 py-2.5 text-sm font-semibold">
+                  Close Docs
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Help & Troubleshooting Drawer / Modal */}
+      <AnimatePresence>
+        {helpOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setHelpOpen(false)}
+              className="absolute inset-0 bg-[#192837]/40 backdrop-blur-sm"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 16 }}
+              transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+              className="relative z-10 w-full max-w-[640px] max-h-[85vh] overflow-y-auto rounded-3xl bg-white p-6 sm:p-8 shadow-2xl border border-[#192837]/10"
+            >
+              <div className="flex items-center justify-between pb-4 border-b border-[#192837]/10">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#7342E2] text-white">
+                    <HelpCircle size={20} />
+                  </div>
+                  <div>
+                    <h3 className="font-heading text-xl font-bold text-[#192837]">Help & Setup Guide</h3>
+                    <p className="text-xs font-mono text-[#192837]/60">Getting Started with PromptShield</p>
+                  </div>
+                </div>
+                <button onClick={() => setHelpOpen(false)} className="p-1 text-[#192837]/60 hover:text-[#192837]">
+                  <X size={22} />
+                </button>
+              </div>
+
+              <div className="mt-6 space-y-4 text-sm text-[#192837]/80">
+                <div className="flex gap-3 items-start">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#7342E2] font-mono text-xs font-bold text-white">1</span>
+                  <div>
+                    <h4 className="font-heading font-bold text-[#192837]">Connect Web3 Wallet</h4>
+                    <p className="text-xs text-[#192837]/70 mt-0.5">Click <strong>Connect Wallet</strong> in the top header and select MetaMask on Arbitrum Sepolia.</p>
+                  </div>
+                </div>
+
+                <div className="flex gap-3 items-start">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#7342E2] font-mono text-xs font-bold text-white">2</span>
+                  <div>
+                    <h4 className="font-heading font-bold text-[#192837]">Unlock Encrypted Manifest</h4>
+                    <p className="text-xs text-[#192837]/70 mt-0.5">Click <strong>Unlock File List</strong> in Step 1 to issue a signature verifying repository ownership.</p>
+                  </div>
+                </div>
+
+                <div className="flex gap-3 items-start">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#7342E2] font-mono text-xs font-bold text-white">3</span>
+                  <div>
+                    <h4 className="font-heading font-bold text-[#192837]">Issue Time-Bound Access</h4>
+                    <p className="text-xs text-[#192837]/70 mt-0.5">Enter your target AI Agent wallet, pick a duration (e.g. 10m), select files, and click <strong>Grant Access</strong>.</p>
+                  </div>
+                </div>
+
+                <div className="flex gap-3 items-start">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#7342E2] font-mono text-xs font-bold text-white">4</span>
+                  <div>
+                    <h4 className="font-heading font-bold text-[#192837]">Verify On-Chain Audit Logs</h4>
+                    <p className="text-xs text-[#192837]/70 mt-0.5">Watch the <strong>On-Chain Access Ledger</strong> live stream every ALLOW / DENY decision with Arbiscan links.</p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-6 pt-4 border-t border-[#192837]/10 text-right">
+                <button onClick={() => setHelpOpen(false)} className="btn-accent px-6 py-2.5 text-sm font-semibold">
+                  Got It
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Interactive Application Console Section (#console) */}
+      <section id="console" className="relative z-10 w-full max-w-[1280px] mx-auto px-5 sm:px-8 py-16 border-t border-[#192837]/10">
+        <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <span className="font-mono text-xs font-bold uppercase tracking-wider text-[#7342E2]">
+              Security Protocol
+            </span>
+            <h2 className="font-heading text-3xl font-bold text-[#192837]">
+              PromptShield Access Console
+            </h2>
+          </div>
+          <p className="text-xs text-[#192837]/60 font-mono">
+            Enforced on Arbitrum Sepolia (Chain ID 421614)
           </p>
         </div>
 
-        <div className="flex items-center gap-3 font-mono text-[11px]">
-          <a
-            href={explorer(`address/${REGISTRY}`)}
-            target="_blank"
-            rel="noreferrer"
-            className="text-slate underline-offset-2 hover:text-accent hover:underline"
-          >
-            contract {short(REGISTRY)}
-          </a>
-          {isConnected ? (
-            <button
-              onClick={() => disconnect()}
-              className="border border-ink px-3 py-1.5 transition-colors hover:bg-ink hover:text-white"
+        {/* Alert Banner */}
+        {error && (
+          <div className="mb-6 flex items-center justify-between rounded-2xl border border-rose-300 bg-rose-50 p-4 font-mono text-[12px] font-semibold text-rose-800 shadow-sm">
+            <span>⚠️ {error}</span>
+            <button onClick={() => setError(null)} className="font-bold text-rose-900 hover:text-black">✕</button>
+          </div>
+        )}
+
+        {/* Pure 100% Functional Bento Grid Layout */}
+        <div className="grid min-h-0 gap-6 lg:grid-cols-12">
+          {/* Full-width and first on purpose: a parked agent is the only thing on this
+              page with a running clock, so it outranks the controls below it. Collapses
+              to a single line when nothing is waiting. */}
+          <div id="requests" className="lg:col-span-12">
+            <Requests
+              projectId={projectId}
+              token={token}
+              minutes={minutes}
+              busyId={approving}
+              onApprove={approve}
+              onSessionExpired={onSessionExpired}
+            />
+          </div>
+
+          {/* Column 1: Project Manifest Card (Span 5) */}
+          <div id="manifest" className="flex flex-col gap-6 lg:col-span-5">
+            <motion.section
+              initial={{ opacity: 0, y: 24 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true }}
+              transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+              className="vault-card p-6"
             >
-              {short(address)}
-            </button>
-          ) : (
-            <button
-              onClick={() => connect({ connector: connectors[0] })}
-              disabled={connecting}
-              className="bg-ink px-3 py-1.5 text-white transition-opacity hover:opacity-85 disabled:opacity-50"
-            >
-              {connecting ? 'Connecting…' : 'Connect wallet'}
-            </button>
-          )}
-        </div>
-      </header>
-
-      {error && (
-        <p className="mb-5 border-l-2 border-deny bg-surface px-4 py-3 font-mono text-[13px] text-deny">{error}</p>
-      )}
-
-      <div className="grid min-h-0 flex-1 gap-9 lg:grid-cols-[380px_1fr]">
-        {/* ---- controls ---- */}
-        <div className="flex flex-col gap-7">
-          {/* First in the column on purpose: a blocked agent is the only thing here that
-              is waiting on a human, so it must be the first thing the eye lands on. */}
-          <Requests
-            projectId={projectId}
-            token={token}
-            minutes={minutes}
-            busyId={approving}
-            onApprove={approve}
-            onSessionExpired={onSessionExpired}
-          />
-
-          <section>
-            <h2 className="mb-3 border-b border-hairline pb-2 font-mono text-[13px] font-600 tracking-[0.18em] uppercase">
-              Project
-            </h2>
-
-            {!isConnected ? (
-              <p className="text-[14px] text-slate">Connect the owner wallet to manage access.</p>
-            ) : files.length === 0 ? (
-              <div>
-                <p className="mb-3 text-[14px] text-slate">
-                  The file list is encrypted. Sign a message to prove you own this project and load it.
-                </p>
-                <button
-                  onClick={unlock}
-                  disabled={unlocking}
-                  className="w-full bg-ink py-2.5 font-mono text-[12px] tracking-[0.1em] text-white uppercase transition-opacity hover:opacity-85 disabled:opacity-50"
-                >
-                  {unlocking ? 'Waiting for signature…' : 'Unlock file list'}
-                </button>
-                {!isOwner && owner && (
-                  <p className="mt-3 font-mono text-[12px] text-deny">
-                    This wallet is not the owner. Owner is {short(owner as string)}.
-                  </p>
+              <div className="flex items-center justify-between mb-3 border-b border-[#192837]/10 pb-3">
+                <div className="flex items-center gap-2">
+                  <span className="rounded-full bg-[#7342E2]/10 px-3 py-0.5 font-mono text-[10px] font-bold text-[#7342E2]">
+                    Step 1
+                  </span>
+                  <h3 className="font-heading text-xl font-bold text-[#192837]">
+                    Project Manifest
+                  </h3>
+                </div>
+                {files.length > 0 && (
+                  <span className="rounded-full bg-[#192837] px-2.5 py-0.5 font-mono text-[11px] font-bold text-white">
+                    {files.length} files
+                  </span>
                 )}
               </div>
-            ) : (
-              <>
-                <p className="mb-3 font-mono text-[12px] text-slate">
-                  {projectName} · {files.length} files encrypted
-                </p>
-                <div className="border border-hairline bg-surface">
-                  {grouped.map(([dir, group]) => (
-                    <div key={dir} className="border-b border-hairline last:border-b-0">
-                      <div className="bg-paper/60 px-3 py-1.5 font-mono text-[11px] tracking-[0.08em] text-slate">
-                        {dir}
-                      </div>
-                      {group.map((f) => {
-                        const name = f.path.slice(f.path.lastIndexOf('/') + 1);
-                        const on = selected.has(f.path);
-                        return (
-                          <label
-                            key={f.path}
-                            className="flex cursor-pointer items-center gap-2.5 px-3 py-1.5 font-mono text-[13px] hover:bg-paper/50"
-                          >
-                            <input
-                              type="checkbox"
-                              checked={on}
-                              onChange={(e) => {
-                                const next = new Set(selected);
-                                e.target.checked ? next.add(f.path) : next.delete(f.path);
-                                setSelected(next);
-                              }}
-                            />
-                            <span className={on ? '' : 'text-slate'}>{name}</span>
-                          </label>
-                        );
-                      })}
+
+              {!isConnected ? (
+                <p className="text-[13px] text-[#192837]/70">Connect wallet above to unlock project files.</p>
+              ) : files.length === 0 ? (
+                <div className="space-y-3">
+                  <p className="text-[13px] leading-relaxed text-[#192837]/80">
+                    Sign a wallet signature to prove project ownership and decrypt the file tree.
+                  </p>
+                  <button
+                    onClick={unlock}
+                    disabled={unlocking}
+                    className="btn-accent w-full py-3 text-[13px]"
+                  >
+                    {unlocking ? 'Signing…' : 'Unlock File List'}
+                  </button>
+                  {!isOwner && owner && (
+                    <p className="rounded-xl bg-rose-500/10 p-2.5 font-mono text-[11px] text-rose-900 font-bold border border-rose-500/20">
+                      Not owner wallet. Owner: {short(owner as string)}.
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between text-[12px] font-medium">
+                    <span className="font-bold text-[#192837]">{projectName}</span>
+                    <div className="flex items-center gap-2 font-mono text-[11px]">
+                      <button onClick={selectAll} className="text-[#7342E2] hover:underline font-semibold">Select All</button>
+                      <span>·</span>
+                      <button onClick={deselectAll} className="text-[#192837]/50 hover:text-[#192837]">Clear</button>
                     </div>
-                  ))}
+                  </div>
+
+                  <div className="max-h-[260px] overflow-y-auto rounded-2xl bg-white p-2.5 border border-[#192837]/10 space-y-2">
+                    {grouped.map(([dir, group]) => (
+                      <div key={dir} className="rounded-xl bg-white p-2 border border-[#192837]/5">
+                        <div className="mb-1 font-mono text-[10px] font-bold text-[#192837]/50 uppercase">
+                          📁 {dir}
+                        </div>
+                        <div className="space-y-1">
+                          {group.map((f) => {
+                            const name = f.path.slice(f.path.lastIndexOf('/') + 1);
+                            const on = selected.has(f.path);
+                            return (
+                              <label
+                                key={f.path}
+                                className="flex cursor-pointer items-center justify-between rounded-lg p-1.5 hover:bg-[#192837]/5 transition-colors"
+                              >
+                                <div className="flex items-center gap-2">
+                                  <input
+                                    type="checkbox"
+                                    checked={on}
+                                    onChange={(e) => {
+                                      const next = new Set(selected);
+                                      e.target.checked ? next.add(f.path) : next.delete(f.path);
+                                      setSelected(next);
+                                    }}
+                                  />
+                                  <span className={`font-mono text-[12px] ${on ? 'text-[#192837] font-bold' : 'text-[#192837]/70'}`}>
+                                    {name}
+                                  </span>
+                                </div>
+                                <span className="font-mono text-[10px] text-[#192837]/40">{f.size}b</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </motion.section>
+          </div>
+
+          {/* Column 2: Access & Policy Control Card (Span 7) */}
+          <div id="policy-grant" className="flex flex-col gap-6 lg:col-span-7">
+            <motion.section
+              initial={{ opacity: 0, y: 24 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true }}
+              transition={{ duration: 0.5, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
+              className="vault-card p-6"
+            >
+              <div className="flex items-center justify-between mb-4 border-b border-[#192837]/10 pb-3">
+                <div className="flex items-center gap-2">
+                  <span className="rounded-full bg-[#7342E2]/10 px-3 py-0.5 font-mono text-[10px] font-bold text-[#7342E2]">
+                    Step 2
+                  </span>
+                  <h3 className="font-heading text-xl font-bold text-[#192837]">
+                    Ephemeral Access & Active Policy
+                  </h3>
                 </div>
 
-                <div className="mt-4 space-y-3">
-                  <label className="block">
-                    <span className="font-mono text-[11px] tracking-[0.1em] text-slate uppercase">Agent wallet</span>
+                <div className="flex items-center gap-2">
+                  <span className={`h-2.5 w-2.5 rounded-full ${live ? 'bg-emerald-500 animate-pulse' : 'bg-[#192837]/20'}`}></span>
+                  <span className="font-mono text-[11px] font-bold text-[#192837]/70 uppercase">
+                    {live ? 'ACTIVE' : 'DENIED'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid gap-6 md:grid-cols-2">
+                {/* Issue Grant Controls */}
+                <div className="space-y-4">
+                  <div>
+                    <label className="mb-1 block font-mono text-[10px] font-bold uppercase tracking-wider text-[#192837]/60">
+                      Target AI Agent Wallet
+                    </label>
                     <input
                       value={agent}
                       onChange={(e) => setAgent(e.target.value.trim())}
                       spellCheck={false}
-                      className="mt-1 w-full border border-hairline bg-surface px-2.5 py-2 font-mono text-[12px] outline-none focus:border-accent"
+                      placeholder="0x..."
+                      className="w-full rounded-full border border-[#192837]/15 bg-white px-4 py-2 font-mono text-[12px] text-[#192837] outline-none focus:border-[#7342E2]"
                     />
-                  </label>
+                  </div>
 
-                  <label className="block">
-                    <span className="font-mono text-[11px] tracking-[0.1em] text-slate uppercase">Expires in</span>
-                    <div className="mt-1 flex gap-1.5">
+                  <div>
+                    <label className="mb-1 block font-mono text-[10px] font-bold uppercase tracking-wider text-[#192837]/60">
+                      Duration Expiry
+                    </label>
+                    <div className="grid grid-cols-4 gap-1.5">
                       {[5, 10, 30, 60].map((m) => (
                         <button
                           key={m}
                           onClick={() => setMinutes(m)}
-                          className={`flex-1 border py-1.5 font-mono text-[12px] transition-colors ${
-                            minutes === m ? 'border-ink bg-ink text-white' : 'border-hairline hover:border-ink'
+                          className={`rounded-full py-1.5 font-mono text-[12px] font-bold transition-all ${
+                            minutes === m
+                              ? 'bg-[#7342E2] text-white shadow-sm'
+                              : 'bg-white text-[#192837] hover:bg-[#192837]/5 border border-[#192837]/10'
                           }`}
                         >
                           {m}m
                         </button>
                       ))}
                     </div>
-                  </label>
+                  </div>
 
                   <button
                     onClick={grant}
                     disabled={busy || blocked !== null}
-                    className="w-full bg-accent py-2.5 font-mono text-[12px] tracking-[0.1em] text-white uppercase transition-opacity hover:opacity-90 disabled:opacity-40"
+                    className="btn-accent w-full py-3 text-[13px] uppercase tracking-wider"
                   >
-                    {busy ? 'Confirming…' : `Grant ${selected.size} file${selected.size === 1 ? '' : 's'}`}
+                    {busy ? 'Confirming On-Chain…' : `Grant Access (${selected.size} Files)`}
                   </button>
 
-                  {blocked ? (
-                    <p className="font-mono text-[11px] leading-relaxed text-deny">{blocked}</p>
-                  ) : (
-                    <p className="font-mono text-[11px] leading-relaxed text-slate">
-                      Granting replaces the agent&rsquo;s previous access with exactly what is ticked above.
+                  {blocked && (
+                    <p className="rounded-xl bg-rose-500/10 p-2.5 font-mono text-[11px] font-bold text-rose-900 border border-rose-500/20">
+                      {blocked}
                     </p>
                   )}
 
                   {busy && (
                     <button
                       onClick={() => resetWrite()}
-                      className="w-full font-mono text-[11px] text-slate underline-offset-2 hover:text-accent hover:underline"
+                      className="w-full text-center font-mono text-[11px] font-bold text-[#192837]/70 underline"
                     >
-                      Stuck on &ldquo;Confirming&rdquo;? Reset the pending transaction.
+                      Stuck? Reset pending tx.
                     </button>
                   )}
                 </div>
-              </>
-            )}
-          </section>
 
-          {/* ---- active grant ---- */}
-          <section>
-            <h2 className="mb-3 border-b border-hairline pb-2 font-mono text-[13px] font-600 tracking-[0.18em] uppercase">
-              Active grant
-            </h2>
-            {!live ? (
-              <p className="font-mono text-[13px] text-slate">
-                {!activeGrant
-                  ? 'None. Every request is denied.'
-                  : isRevoked
-                    ? 'Revoked. The agent is denied on its next read.'
-                    : 'Expired. The agent is denied on its next read.'}
-              </p>
-            ) : (
-              <div className="border border-ink bg-surface p-4">
-                <div className="flex items-baseline justify-between">
-                  <span className="font-mono text-[12px] text-slate">{short(activeGrant!, 10, 6)}</span>
-                  <span className="font-mono text-[22px] font-600 tabular-nums">
-                    {String(Math.floor(remaining! / 60)).padStart(2, '0')}:
-                    {String(remaining! % 60).padStart(2, '0')}
-                  </span>
+                {/* Active Grant Live Countdown Status */}
+                <div className="rounded-2xl border border-[#192837]/10 bg-white p-4.5 flex flex-col justify-between space-y-3">
+                  <div>
+                    <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#192837]/50">
+                      Live Contract Status
+                    </span>
+
+                    {!live ? (
+                      <div className="mt-3 rounded-xl bg-[#F2F2EE] p-4 text-center border border-[#192837]/10">
+                        <span className="text-2xl">🚫</span>
+                        <h4 className="font-heading mt-1 text-sm font-bold text-[#192837]">Access Refused</h4>
+                        <p className="mt-1 font-mono text-[11px] text-[#192837]/60">
+                          {!activeGrant
+                            ? 'No grant issued yet.'
+                            : isRevoked
+                              ? 'Revoked on Arbitrum.'
+                              : 'Policy timer expired.'}
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="mt-2 space-y-3">
+                        <div className="flex items-center justify-between">
+                          <span className="font-mono text-[11px] text-[#192837]/60">Grant Hash</span>
+                          <span className="font-mono text-[11px] font-bold text-[#192837]">{short(activeGrant!, 6, 4)}</span>
+                        </div>
+
+                        <div className="text-center py-2 bg-[#F2F2EE] rounded-xl border border-[#192837]/10">
+                          <span className="text-[10px] font-bold text-[#192837]/50 uppercase">Time Remaining</span>
+                          <p className="font-mono text-2xl font-extrabold text-emerald-600 tabular-nums">
+                            {String(Math.floor(remaining! / 60)).padStart(2, '0')}:
+                            {String(remaining! % 60).padStart(2, '0')}
+                          </p>
+                        </div>
+
+                        <div className="h-2 w-full rounded-full bg-[#192837]/10 overflow-hidden">
+                          <div
+                            className="h-full bg-emerald-500 transition-all duration-1000"
+                            style={{ width: `${progressPercent}%` }}
+                          ></div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <button
+                    onClick={revoke}
+                    disabled={busy || !live}
+                    className="w-full rounded-full bg-rose-600 hover:bg-rose-700 py-2.5 font-mono text-[11px] font-bold uppercase tracking-wider text-white transition-all active:scale-95 disabled:opacity-30 shadow-sm"
+                  >
+                    {busy ? 'Confirming…' : 'Revoke Access Now'}
+                  </button>
                 </div>
-                <button
-                  onClick={revoke}
-                  disabled={busy}
-                  className="mt-4 w-full border-2 border-deny py-2.5 font-mono text-[12px] tracking-[0.1em] text-deny uppercase transition-colors hover:bg-deny hover:text-white disabled:opacity-40"
-                >
-                  {busy ? 'Confirming…' : 'Revoke now'}
-                </button>
               </div>
-            )}
-          </section>
-        </div>
+            </motion.section>
+          </div>
 
-        {/* ---- the ledger ---- */}
-        <Ledger files={files} projectId={projectId} />
-      </div>
-    </main>
+          {/* Full-width On-Chain Audit Ledger (Span 12) */}
+          <div id="ledger" className="lg:col-span-12">
+            <Ledger files={files} projectId={projectId} />
+          </div>
+        </div>
+      </section>
+    </div>
   );
 }
