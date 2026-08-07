@@ -372,21 +372,29 @@ export default function Home() {
 
         {/* Hero Content Block */}
         <main className="relative z-10 w-full max-w-[1280px] mx-auto px-5 sm:px-8 flex-1 flex flex-col justify-center" style={{ paddingTop: 'clamp(32px, 6vw, 64px)' }}>
-          <div className="max-w-[560px]">
+          <div className="max-w-[680px]">
             {/* Hero Heading */}
             <motion.h1
               custom={0}
               initial="hidden"
               animate="visible"
               variants={fadeUp}
-              className="font-heading text-[#192837] font-bold leading-[1.05] tracking-[-0.01em] mb-6"
-              style={{ fontSize: 'clamp(1.65rem, 5vw, 3rem)' }}
+              className="font-heading text-[#192837] font-bold leading-[1.2] tracking-[-0.01em] mb-6"
+              style={{ fontSize: 'clamp(1.65rem, 5vw, 3.15rem)' }}
             >
-              <Zap className="inline-block relative -top-[2px] mx-1 text-[#7342E2]" size={28} />
-              Lock Down Your AI Agents
-              <LockKeyhole className="inline-block relative -top-[2px] mx-1 text-[#7342E2]" size={28} />
-              with Ironclad Security
-              <Fingerprint className="inline-block relative -top-[2px] mx-1 text-[#7342E2]" size={28} />
+              <span className="whitespace-nowrap inline-flex items-center gap-2">
+                <span>Lock Down Your AI Agents</span>
+                <span className="inline-flex items-center justify-center p-1.5 sm:p-2 rounded-xl bg-[#7342E2]/12 text-[#7342E2] align-middle shadow-xs">
+                  <LockKeyhole size={24} />
+                </span>
+              </span>
+              <br />
+              <span className="whitespace-nowrap inline-flex items-center gap-2">
+                <span>with Ironclad Security</span>
+                <span className="inline-flex items-center justify-center p-1.5 sm:p-2 rounded-xl bg-[#7342E2]/12 text-[#7342E2] align-middle shadow-xs">
+                  <Fingerprint size={24} />
+                </span>
+              </span>
             </motion.h1>
 
             {/* PromptShield Accurate Hero Subtext */}
