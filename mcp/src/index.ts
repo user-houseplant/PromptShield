@@ -65,8 +65,10 @@ async function authenticate(): Promise<string> {
   return session.token;
 }
 
-async function call(path: string, params: Record<string, string>) {
-  const query = new URLSearchParams(params).toString();
+async function call(path: string, params: Record<string, string | undefined>) {
+  const query = new URLSearchParams(
+    Object.entries(params).filter((e): e is [string, string] => e[1] !== undefined),
+  ).toString();
   const attempt = async () =>
     fetch(`${GATEKEEPER}${path}?${query}`, { headers: { authorization: `Bearer ${await authenticate()}` } });
 
@@ -77,6 +79,34 @@ async function call(path: string, params: Record<string, string>) {
     res = await attempt();
   }
   return { status: res.status, body: (await res.json()) as Record<string, string> };
+}
+
+/**
+ * Keep the client's tool-call timer alive while the gatekeeper waits on a human.
+ *
+ * A denied read no longer returns immediately — it parks for up to ~50s while the owner
+ * decides. Clients that honour progress notifications reset their timeout on each one,
+ * so a slow human does not turn an approval into a spurious timeout. Clients that ignore
+ * them are unaffected, which is why nothing here is allowed to throw.
+ */
+function heartbeat(extra: { _meta?: { progressToken?: string | number }; sendNotification?: Function }) {
+  const progressToken = extra?._meta?.progressToken;
+  if (progressToken === undefined || typeof extra.sendNotification !== 'function') return () => {};
+
+  let progress = 0;
+  const timer = setInterval(() => {
+    try {
+      void Promise.resolve(
+        extra.sendNotification!({
+          method: 'notifications/progress',
+          params: { progressToken, progress: ++progress, message: 'waiting for the project owner to decide' },
+        }),
+      ).catch(() => {});
+    } catch {
+      /* the client does not support progress; the call still completes */
+    }
+  }, 5_000);
+  return () => clearInterval(timer);
 }
 
 /**
@@ -114,7 +144,8 @@ server.registerTool(
     description:
       'Lists the files in a PromptShield project that this agent is currently permitted to read. ' +
       'The result reflects on-chain permissions and may shrink at any time if the owner revokes access. ' +
-      'Files not listed here exist but are not readable — do not assume the project is this small.',
+      'This is not the whole project — do not assume it is this small. If you need a file that is not ' +
+      'listed, call read_file on it anyway with a reason: the owner is asked and may approve it.',
     inputSchema: { projectId: z.string().optional().describe('Project id. Defaults to the configured project.') },
   },
   async ({ projectId }) => {
@@ -142,21 +173,42 @@ server.registerTool(
     title: 'Read a protected file',
     description:
       'Reads one file from a PromptShield project. Access is checked against a smart contract on every call, ' +
-      'so a file readable a moment ago may be denied now. Denials are normal and are recorded on-chain — ' +
-      'report the denial message to the user rather than retrying or trying to work around it.',
+      'so a file readable a moment ago may be denied now. You do NOT need permission before calling this: ' +
+      'if the file is not in your granted scope, the project owner is shown your request and can approve it ' +
+      'on the spot, and this call then returns the file. That means a call may take up to a minute while a ' +
+      'human decides — this is normal, do not abandon it. Always pass `reason`: it is what the owner reads ' +
+      'when deciding. If the answer is a refusal, report it to the user and continue without the file — ' +
+      'never retry the same path or try to reach it another way.',
     inputSchema: {
       path: z.string().describe('Repo-relative path, e.g. src/auth/login.ts'),
+      reason: z
+        .string()
+        .optional()
+        .describe(
+          'One line on why you need this file, shown to the human if access has to be requested. ' +
+            'Be specific — "tracing where the session cookie is set" gets approved, "need context" does not.',
+        ),
       projectId: z.string().optional().describe('Project id. Defaults to the configured project.'),
     },
   },
-  async ({ path, projectId }) => {
-    const { status, body } = await call('/file', { projectId: await projectOf(projectId), path });
-    if (status !== 200) {
-      // Surfaced as text rather than thrown: a denial is an expected outcome the
-      // model should relay to the user, not an error to retry.
-      return { content: [{ type: 'text', text: body.error ?? `gatekeeper error ${status}` }], isError: true };
+  async ({ path, reason, projectId }, extra) => {
+    const stop = heartbeat(extra as Parameters<typeof heartbeat>[0]);
+    try {
+      const { status, body } = await call('/file', { projectId: await projectOf(projectId), path, reason });
+      if (status !== 200) {
+        // Surfaced as text rather than thrown: a denial is an expected outcome the
+        // model should relay to the user, not an error to retry.
+        return { content: [{ type: 'text', text: body.error ?? `gatekeeper error ${status}` }], isError: true };
+      }
+      // Say so explicitly when a human unblocked this. The user should hear that their
+      // approval is what produced the file, not that the request quietly succeeded.
+      const granted = (body as unknown as { grantedOnRequest?: boolean }).grantedOnRequest
+        ? `// access to this file was granted by the project owner in response to this request\n`
+        : '';
+      return { content: [{ type: 'text', text: `${granted}// ${body.path}\n${body.content}` }] };
+    } finally {
+      stop();
     }
-    return { content: [{ type: 'text', text: `// ${body.path}\n${body.content}` }] };
   },
 );
 

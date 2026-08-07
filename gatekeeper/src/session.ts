@@ -10,6 +10,7 @@ import { verifyMessage, getAddress, type Address } from 'viem';
 
 const NONCE_TTL_MS = Number(process.env.NONCE_TTL_SECONDS ?? 300) * 1000;
 const SESSION_TTL_MS = Number(process.env.SESSION_TTL_SECONDS ?? 900) * 1000;
+const MAX_SESSION_MS = Number(process.env.MAX_SESSION_SECONDS ?? 43200) * 1000;
 
 interface PendingNonce {
   address: Address;
@@ -20,6 +21,8 @@ interface PendingNonce {
 interface Session {
   address: Address;
   expiresAt: number;
+  /** Hard ceiling. Sliding renewal must not turn a leaked token into a permanent one. */
+  notAfter: number;
 }
 
 export class SessionStore {
@@ -61,19 +64,30 @@ export class SessionStore {
 
     const token = randomBytes(32).toString('hex');
     const expiresAt = Date.now() + SESSION_TTL_MS;
-    this.sessions.set(token, { address, expiresAt });
+    this.sessions.set(token, { address, expiresAt, notAfter: Date.now() + MAX_SESSION_MS });
     return { token, address, expiresAt };
   }
 
-  /** Returns the authenticated agent address, or null. */
+  /**
+   * Returns the authenticated agent address, or null.
+   *
+   * The TTL slides on every use: the owner console polls for access requests
+   * continuously, and a session that dies on a fixed 15-minute timer would silently
+   * stop agents from being able to ask for anything — with a wallet popup mid-demo as
+   * the only cure. Idle sessions still expire on schedule, and `notAfter` caps the
+   * total lifetime so renewal cannot make a token immortal.
+   */
   resolve(token: string | undefined): Address | null {
     if (!token) return null;
     const session = this.sessions.get(token);
     if (!session) return null;
-    if (Date.now() > session.expiresAt) {
+
+    const now = Date.now();
+    if (now > session.expiresAt || now > session.notAfter) {
       this.sessions.delete(token);
       return null;
     }
+    session.expiresAt = Math.min(now + SESSION_TTL_MS, session.notAfter);
     return session.address;
   }
 

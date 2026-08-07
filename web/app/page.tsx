@@ -20,9 +20,12 @@ import {
   explorer,
   fetchConfig,
   fetchProject,
+  fetchScope,
+  type AccessRequest,
   type ProjectFile,
 } from '@/lib/chain';
 import { Ledger } from './Ledger';
+import { Requests } from './Requests';
 
 const short = (v?: string, head = 6, tail = 4) => (v ? `${v.slice(0, head)}…${v.slice(-tail)}` : '');
 
@@ -35,6 +38,9 @@ export default function Console() {
 
   const [files, setFiles] = useState<ProjectFile[]>([]);
   const [projectName, setProjectName] = useState('');
+  /** Gatekeeper session, kept after unlock so access requests can be polled. */
+  const [token, setToken] = useState<string | null>(null);
+  const [approving, setApproving] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [agent, setAgent] = useState<string>('');
   const [projectId, setProjectId] = useState<Hex | null>(null);
@@ -176,6 +182,7 @@ export default function Console() {
       const data = await fetchProject(projectId!, address!, (message) => signMessageAsync({ message }));
       setFiles(data.files);
       setProjectName(data.projectName);
+      setToken(data.token);
       setSelected(new Set(data.files.filter((f) => f.path.startsWith('src/auth')).map((f) => f.path)));
     } catch (e) {
       setError((e as Error).message);
@@ -183,6 +190,48 @@ export default function Console() {
       setUnlocking(false);
     }
   }
+
+  /**
+   * Approve one agent's request for one file.
+   *
+   * The trap here is D2 again: `grantPermission` REPLACES the agent's grant. Sending
+   * only the requested file would revoke everything else it holds — the agent would be
+   * handed the file it asked for and lose the ones it was already working with. So the
+   * agent's live scope is read back from the gatekeeper and the new file is added to it.
+   */
+  async function approve(request: AccessRequest) {
+    if (!projectId || !token) return;
+    setError(null);
+    setApproving(request.id);
+    try {
+      const { files: current } = await fetchScope(projectId, request.agent, token);
+      const keep = new Set(current);
+      const ids = files.filter((f) => keep.has(f.path)).map((f) => f.fileId);
+      if (!ids.includes(request.fileId)) ids.push(request.fileId);
+
+      await writeContractAsync({
+        address: REGISTRY,
+        abi: REGISTRY_ABI,
+        functionName: 'grantPermission',
+        args: [projectId, request.agent, ids, BigInt(Math.floor(Date.now() / 1000) + minutes * 60)],
+        ...(await fees()),
+      });
+      // No callback to the gatekeeper: it is polling the contract, and the grant landing
+      // on-chain is what releases the agent. The chain stays the only authority.
+      await refetchGrant();
+    } catch (e) {
+      setError((e as Error).message.split('\n')[0]);
+      setApproving(null);
+    }
+  }
+
+  // Clearing the file list too, so the Unlock button comes back — otherwise the console
+  // sits there looking fine while quietly no longer able to answer anything.
+  const onSessionExpired = () => {
+    setToken(null);
+    setFiles([]);
+    setError('Gatekeeper session expired. Unlock the file list again to keep answering access requests.');
+  };
 
   /**
    * Fee overrides read from the chain, with headroom.
@@ -300,6 +349,17 @@ export default function Console() {
       <div className="grid min-h-0 flex-1 gap-9 lg:grid-cols-[380px_1fr]">
         {/* ---- controls ---- */}
         <div className="flex flex-col gap-7">
+          {/* First in the column on purpose: a blocked agent is the only thing here that
+              is waiting on a human, so it must be the first thing the eye lands on. */}
+          <Requests
+            projectId={projectId}
+            token={token}
+            minutes={minutes}
+            busyId={approving}
+            onApprove={approve}
+            onSessionExpired={onSessionExpired}
+          />
+
           <section>
             <h2 className="mb-3 border-b border-hairline pb-2 font-mono text-[13px] font-600 tracking-[0.18em] uppercase">
               Project

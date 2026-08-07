@@ -128,16 +128,73 @@ export interface ProjectFile {
   size: number;
 }
 
+/** An agent parked on a denial, waiting for a human. */
+export interface AccessRequest {
+  id: string;
+  agent: Address;
+  path: string;
+  fileId: Hex;
+  reason: string | null;
+  createdAt: number;
+  /** When the agent stops waiting. The card stays actionable past this. */
+  waitUntil: number;
+  expiresAt: number;
+}
+
+/** The owner's gatekeeper session is gone; only a fresh wallet signature fixes it. */
+export class SessionExpired extends Error {
+  constructor() {
+    super('Gatekeeper session expired — unlock the file list again.');
+  }
+}
+
+async function owned<T>(path: string, token: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${GATEKEEPER}${path}`, {
+    ...init,
+    headers: { ...init?.headers, authorization: `Bearer ${token}` },
+  });
+  if (res.status === 401) throw new SessionExpired();
+  if (!res.ok) throw new Error((await res.json()).error ?? `gatekeeper returned ${res.status}`);
+  return res.json();
+}
+
+/**
+ * Poll for agents currently blocked on a denial.
+ *
+ * This call is also the console's liveness signal: the gatekeeper only parks an agent
+ * on a denial if someone has polled recently, because with no console open there is
+ * nobody to approve and the wait would be pure dead time for the agent.
+ */
+export function fetchRequests(projectId: Hex, token: string) {
+  return owned<{ requests: AccessRequest[]; waitMs: number }>(`/requests?projectId=${projectId}`, token);
+}
+
+/** Files this agent may read right now. Needed to build a union grant on approval. */
+export function fetchScope(projectId: Hex, agent: Address, token: string) {
+  return owned<{ files: string[] }>(`/scope?projectId=${projectId}&agent=${agent}`, token);
+}
+
+export function denyRequest(projectId: Hex, id: string, token: string) {
+  return owned<{ ok: boolean }>(`/requests/deny?projectId=${projectId}`, token, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ id }),
+  });
+}
+
 /**
  * The owner's file list comes from the gatekeeper, not the chain: the manifest is
  * encrypted and the browser has no master key. Ownership is proved with a wallet
  * signature, the same handshake the AI agent uses.
+ *
+ * The session token is returned, not discarded: it is what authorises the access-request
+ * polling that runs for the rest of the session.
  */
 export async function fetchProject(
   projectId: Hex,
   address: Address,
   signMessage: (message: string) => Promise<string>,
-): Promise<{ projectName: string; files: ProjectFile[] }> {
+): Promise<{ projectName: string; files: ProjectFile[]; token: string }> {
   const nonceRes = await fetch(`${GATEKEEPER}/auth/nonce`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -160,5 +217,5 @@ export async function fetchProject(
     headers: { authorization: `Bearer ${token}` },
   });
   if (!projectRes.ok) throw new Error((await projectRes.json()).error);
-  return projectRes.json();
+  return { ...(await projectRes.json()), token };
 }
