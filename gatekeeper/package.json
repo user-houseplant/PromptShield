@@ -1,0 +1,23 @@
+{
+  "name": "@promptshield/gatekeeper",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "tsx --test src/*.test.ts",
+    "slice": "tsx src/slice.ts",
+    "serve": "tsx src/server.ts",
+    "seed": "tsx src/seed.ts",
+    "grant": "tsx src/grant.ts",
+    "revoke": "tsx src/grant.ts --revoke"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "viem": "^2.21.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.7.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}
