@@ -180,6 +180,6 @@ Add PromptShield to your AI agent's configuration file (`.mcp.json`):
 Now, when you ask your AI assistant to read a file, it routes requests through PromptShield and respects your on-chain permissions!
 
 ### Team Members 
-Nandana Jusjith
-Prince Patel
-Ridham Jain
+1.Nandana Jusjith
+2.Prince Patel
+3.Ridham Jain
