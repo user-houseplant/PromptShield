@@ -181,7 +181,18 @@ export default function Home() {
     setError(null);
     setUnlocking(true);
     try {
-      const data = await fetchProject(projectId!, address!, (message) => signMessageAsync({ message }));
+      let activeAddr = address;
+      if (!activeAddr || !isConnected) {
+        if (!connectors.length || !connectors[0]) {
+          throw new Error('No Web3 wallet extension detected. Please install MetaMask in your browser.');
+        }
+        const conn = await connectAsync({ connector: connectors[0] });
+        activeAddr = conn.accounts[0];
+      }
+      if (!projectId) {
+        throw new Error('Gatekeeper backend is not ready. Make sure `npm run serve` is running in gatekeeper/.');
+      }
+      const data = await fetchProject(projectId, activeAddr, (message) => signMessageAsync({ message }));
       setFiles(data.files);
       setProjectName(data.projectName);
       setSelected(new Set(data.files.filter((f) => f.path.startsWith('src/auth')).map((f) => f.path)));
@@ -348,16 +359,9 @@ export default function Home() {
                 disabled={connecting}
                 className="btn-accent px-5 py-2.5 text-sm font-semibold"
               >
-                {connecting ? 'Connecting…' : 'Start For Free'}
+                {connecting ? 'Connecting…' : 'Connect Wallet'}
               </button>
             )}
-
-            <button
-              onClick={unlock}
-              className="btn-secondary px-5 py-2.5 text-sm font-semibold"
-            >
-              Sign In
-            </button>
           </div>
 
           {/* Mobile Hamburger Toggle */}
@@ -508,18 +512,9 @@ export default function Home() {
                     }}
                     className="btn-accent w-full py-3 text-sm font-semibold text-center"
                   >
-                    Start For Free
+                    {connecting ? 'Connecting…' : 'Connect Wallet'}
                   </button>
                 )}
-                <button
-                  onClick={() => {
-                    unlock();
-                    setMobileMenuOpen(false);
-                  }}
-                  className="btn-secondary w-full py-3 text-sm font-semibold text-center"
-                >
-                  Sign In
-                </button>
               </div>
             </motion.div>
           </>

@@ -20,7 +20,7 @@ export const wagmiConfig = createConfig({
     [arbitrumSepolia.id]: fallback([
       http('https://sepolia-rollup.arbitrum.io/rpc'),
       http('https://arbitrum-sepolia.blockpi.network/v1/rpc/public'),
-      http('https://rpc.ankr.com/arbitrum_sepolia'),
+      http('https://arbitrum-sepolia-rpc.publicnode.com'),
     ]),
   },
   ssr: true,
