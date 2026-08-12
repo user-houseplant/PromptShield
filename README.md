@@ -2,13 +2,13 @@
 
 > **A Decentralized On-Chain Access-Control Protocol for AI Agents**
 
-PromptShield is a security gateway that prevents AI coding assistants from freely harvesting or exposing sensitive codebase files. By enforcing file-level, time-bound access policies on the **Arbitrum** blockchain via the **Model Context Protocol (MCP)**, PromptShield ensures AI agents only see the specific files they are explicitly granted access to read.
+PromptShield is a security gateway that prevents AI coding assistants from freely harvesting or exposing sensitive codebase files. By enforcing file-level, time-bound access policies on the **Arbitrum[...] 
 
 ---
 
 ## 📌 Problem Statement
 
-Modern AI coding tools (such as Claude Code, Cursor, GitHub Copilot, and Autonomous AI Agents) typically require full read access to your local repository. This presents critical security and compliance risks:
+Modern AI coding tools (such as Claude Code, Cursor, GitHub Copilot, and Autonomous AI Agents) typically require full read access to your local repository. This presents critical security and compa[...]
 
 1. **Exposing Secrets & Credentials**: AI agents routinely read `.env` files, API keys, database URLs, and private SSH keys.
 2. **Proprietary Code Leakage**: Sensitive algorithm implementations, billing integrations, or financial logic are exposed to external LLM providers without granular control.
@@ -24,7 +24,7 @@ PromptShield solves this by inserting a **cryptographic chokepoint** between AI 
 - **Encrypted Repositories**: Source files are encrypted using AES-256-GCM. Plaintext code is never exposed on disk for unauthorized agents.
 - **On-Chain Policy Registry**: Access permissions are registered on the `PolicyRegistry` smart contract deployed on **Arbitrum Sepolia**.
 - **Model Context Protocol (MCP) Server**: AI agents communicate exclusively through a local MCP server exposing two tools: `list_accessible_files` and `read_file`.
-- **Ephemeral Time-To-Live (TTL) Grants**: Access permissions automatically expire after a set period (e.g. 5m, 10m, 30m, 60m), and repository owners can execute instant on-chain revocations at any time.
+- **Ephemeral Time-To-Live (TTL) Grants**: Access permissions automatically expire after a set period (e.g. 5m, 10m, 30m, 60m), and repository owners can execute instant on-chain revocations at an[...] 
 - **Web & IDE Control Consoles**: Developers manage file permissions via a Next.js Web Dashboard or directly inside VS Code via the native **PromptShield VS Code Extension**.
 
 ---
@@ -180,6 +180,7 @@ Add PromptShield to your AI agent's configuration file (`.mcp.json`):
 Now, when you ask your AI assistant to read a file, it routes requests through PromptShield and respects your on-chain permissions!
 
 ### Team Members 
-1.Nandana Jusjith
-2.Prince Patel
-3.Ridham Jain
+
+- Nandana Jusjith
+- Prince Patel
+- Ridham Jain
