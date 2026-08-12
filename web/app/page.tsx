@@ -698,15 +698,15 @@ export default function Home() {
         )}
 
         {/* Pure 100% Functional Bento Grid Layout */}
-        <div className="grid min-h-0 gap-6 lg:grid-cols-12">
+        <div className="grid min-h-0 gap-6 lg:grid-cols-12 items-stretch">
           {/* Column 1: Project Manifest Card (Span 5) */}
-          <div id="manifest" className="flex flex-col gap-6 lg:col-span-5">
+          <div id="manifest" className="flex flex-col gap-6 lg:col-span-5 h-full">
             <motion.section
               initial={{ opacity: 0, y: 24 }}
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true }}
               transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
-              className="vault-card p-6"
+              className="vault-card p-6 h-full flex flex-col justify-between"
             >
               <div className="flex items-center justify-between mb-3 border-b border-[#192837]/10 pb-3">
                 <div className="flex items-center gap-2">
@@ -798,13 +798,13 @@ export default function Home() {
           </div>
 
           {/* Column 2: Access & Policy Control Card (Span 7) */}
-          <div id="policy-grant" className="flex flex-col gap-6 lg:col-span-7">
+          <div id="policy-grant" className="flex flex-col gap-6 lg:col-span-7 h-full">
             <motion.section
               initial={{ opacity: 0, y: 24 }}
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true }}
               transition={{ duration: 0.5, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
-              className="vault-card p-6"
+              className="vault-card p-6 h-full flex flex-col justify-between"
             >
               <div className="flex items-center justify-between mb-4 border-b border-[#192837]/10 pb-3">
                 <div className="flex items-center gap-2">
