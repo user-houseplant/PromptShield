@@ -25,7 +25,7 @@ import dotenv from 'dotenv';
 
 dotenv.config({ path: resolve(dirname(fileURLToPath(import.meta.url)), '../../.env') });
 
-import { createPublicClient, createWalletClient, http, getAddress, type Hex } from 'viem';
+import { createPublicClient, createWalletClient, http, fallback, getAddress, type Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { arbitrumSepolia } from 'viem/chains';
 
@@ -50,8 +50,14 @@ function required(name: string): string {
 const relayerKey = required('RELAYER_PRIVATE_KEY');
 const relayer = privateKeyToAccount((relayerKey.startsWith('0x') ? relayerKey : `0x${relayerKey}`) as Hex);
 
-const publicClient = createPublicClient({ chain: arbitrumSepolia, transport: http(RPC) });
-const walletClient = createWalletClient({ account: relayer, chain: arbitrumSepolia, transport: http(RPC) });
+const transport = fallback([
+  http(RPC),
+  http('https://arbitrum-sepolia.drpc.org'),
+  http('https://arbitrum-sepolia.blockpi.network/v1/rpc/public'),
+]);
+
+const publicClient = createPublicClient({ chain: arbitrumSepolia, transport });
+const walletClient = createWalletClient({ account: relayer, chain: arbitrumSepolia, transport });
 const registry = getAddress(required('POLICY_REGISTRY_ADDRESS'));
 
 const audit = new AuditLogger({

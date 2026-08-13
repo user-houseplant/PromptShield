@@ -187,7 +187,18 @@ export default function Home() {
     setError(null);
     setUnlocking(true);
     try {
-      const data = await fetchProject(projectId!, address!, (message) => signMessageAsync({ message }));
+      let activeAddr = address;
+      if (!activeAddr || !isConnected) {
+        if (!connectors.length || !connectors[0]) {
+          throw new Error('No Web3 wallet extension detected. Please install MetaMask in your browser.');
+        }
+        const conn = await connectAsync({ connector: connectors[0] });
+        activeAddr = conn.accounts[0];
+      }
+      if (!projectId) {
+        throw new Error('Gatekeeper backend is not ready. Make sure `npm run serve` is running in gatekeeper/.');
+      }
+      const data = await fetchProject(projectId, activeAddr, (message) => signMessageAsync({ message }));
       setFiles(data.files);
       setProjectName(data.projectName);
       setToken(data.token);
@@ -411,16 +422,9 @@ export default function Home() {
                 disabled={connecting}
                 className="btn-accent px-5 py-2.5 text-sm font-semibold"
               >
-                {connecting ? 'Connecting…' : 'Start For Free'}
+                {connecting ? 'Connecting…' : 'Connect Wallet'}
               </button>
             )}
-
-            <button
-              onClick={unlock}
-              className="btn-secondary px-5 py-2.5 text-sm font-semibold"
-            >
-              Sign In
-            </button>
           </div>
 
           {/* Mobile Hamburger Toggle */}
@@ -571,18 +575,9 @@ export default function Home() {
                     }}
                     className="btn-accent w-full py-3 text-sm font-semibold text-center"
                   >
-                    Start For Free
+                    {connecting ? 'Connecting…' : 'Connect Wallet'}
                   </button>
                 )}
-                <button
-                  onClick={() => {
-                    unlock();
-                    setMobileMenuOpen(false);
-                  }}
-                  className="btn-secondary w-full py-3 text-sm font-semibold text-center"
-                >
-                  Sign In
-                </button>
               </div>
             </motion.div>
           </>
@@ -780,15 +775,14 @@ export default function Home() {
               onSessionExpired={onSessionExpired}
             />
           </div>
-
           {/* Column 1: Project Manifest Card (Span 5) */}
-          <div id="manifest" className="flex flex-col gap-6 lg:col-span-5">
+          <div id="manifest" className="flex flex-col gap-6 lg:col-span-5 h-full">
             <motion.section
               initial={{ opacity: 0, y: 24 }}
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true }}
               transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
-              className="vault-card p-6"
+              className="vault-card p-6 h-full flex flex-col justify-between"
             >
               <div className="flex items-center justify-between mb-3 border-b border-[#192837]/10 pb-3">
                 <div className="flex items-center gap-2">
@@ -880,13 +874,13 @@ export default function Home() {
           </div>
 
           {/* Column 2: Access & Policy Control Card (Span 7) */}
-          <div id="policy-grant" className="flex flex-col gap-6 lg:col-span-7">
+          <div id="policy-grant" className="flex flex-col gap-6 lg:col-span-7 h-full">
             <motion.section
               initial={{ opacity: 0, y: 24 }}
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true }}
               transition={{ duration: 0.5, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
-              className="vault-card p-6"
+              className="vault-card p-6 h-full flex flex-col justify-between"
             >
               <div className="flex items-center justify-between mb-4 border-b border-[#192837]/10 pb-3">
                 <div className="flex items-center gap-2">

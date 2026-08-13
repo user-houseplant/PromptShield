@@ -3,6 +3,7 @@ node_modules/
 .env.local
 dist/
 build/
+out/
 
 # secrets & caches
 .cache/
@@ -23,3 +24,6 @@ demo-project/
 # personal claude code settings
 .claude/settings.local.json
 web/tsconfig.tsbuildinfo
+# macOS
+.DS_Store
+*.DS_Store

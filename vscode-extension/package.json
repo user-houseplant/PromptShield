@@ -1,0 +1,63 @@
+{
+  "name": "promptshield-vscode",
+  "displayName": "PromptShield Access Control",
+  "description": "On-chain access-control and permission management for AI agents in VS Code.",
+  "version": "0.1.0",
+  "publisher": "promptshield",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Security",
+    "AI"
+  ],
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "onView:promptshield-sidebar"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "promptshield-explorer",
+          "title": "PromptShield",
+          "icon": "$(shield)"
+        }
+      ]
+    },
+    "views": {
+      "promptshield-explorer": [
+        {
+          "type": "webview",
+          "id": "promptshield-sidebar",
+          "name": "PromptShield Console"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "promptshield.refresh",
+        "title": "PromptShield: Refresh Project Files",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "promptshield.openDashboard",
+        "title": "PromptShield: Open Web Dashboard"
+      }
+    ]
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p .",
+    "watch": "tsc -watch -p .",
+    "test": "npx tsx --test src/*.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.7.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.6.0"
+  },
+  "dependencies": {
+    "viem": "^2.21.0"
+  }
+}
