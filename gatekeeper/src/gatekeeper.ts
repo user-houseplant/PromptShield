@@ -12,6 +12,7 @@ import { POLICY_REGISTRY_ABI } from '../../chain/src/abi.js';
 import type { AuditLogger } from '../../chain/src/audit.js';
 import { normalizePath } from './crypto.js';
 import type { Storage } from './storage.js';
+import { getManifest, readFileFromManifest, type Manifest } from './manifest.js';
 
 const ZERO_BYTES32 = `0x${'0'.repeat(64)}` as Hex;
 

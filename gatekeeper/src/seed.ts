@@ -24,7 +24,7 @@ import { makeStorage } from './storage.js';
 import { buildManifest, putManifest } from './manifest.js';
 
 const DEMO_DIR = join(ROOT, 'demo-project');
-const RPC = process.env.ARB_SEPOLIA_RPC_URL || 'https://sepolia-rollup.arbitrum.io/rpc';
+const RPC = process.env.ARB_SEPOLIA_RPC_URL || 'https://arbitrum-sepolia.drpc.org';
 
 /** Deliberately includes a file the demo will DENY — that beat is the whole point. */
 const FILES: Record<string, string> = {
@@ -115,6 +115,8 @@ async function main() {
     : owner.address;
 
   const projectId = keccak256(encodePacked(['address', 'string'], [ownerAddress, `demo-app-${Date.now()}`]));
+
+  const storage = makeStorage();
 
   const manifest = await buildManifest({
     root: DEMO_DIR,
