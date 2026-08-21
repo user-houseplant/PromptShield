@@ -1,5 +1,6 @@
 /** @type {import('next').NextConfig} */
 export default {
+  output: 'export',
   env: {
     NEXT_PUBLIC_POLICY_REGISTRY_ADDRESS: process.env.NEXT_PUBLIC_POLICY_REGISTRY_ADDRESS,
     NEXT_PUBLIC_GATEKEEPER_URL: process.env.NEXT_PUBLIC_GATEKEEPER_URL,

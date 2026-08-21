@@ -1,0 +1,45 @@
+# The gatekeeper service on Fly.io.
+#
+# Chosen over Railway because *.up.railway.app is blocked on Jio, which would break
+# the live dashboard for a large share of Indian users, not just for the maintainers.
+#
+# Secrets are NOT here. Set them with `fly secrets set` so they never enter git.
+
+app = "promptshield-gatekeeper"
+primary_region = "bom"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  # server.ts prefers PORT over GATEKEEPER_PORT, so this is what it binds to.
+  PORT = "8787"
+  # Must sit on the mounted volume below, or a redeploy loses every encrypted blob.
+  IPFS_CACHE_DIR = "/data/store"
+  STORAGE_BACKEND = "local"
+
+[http_service]
+  internal_port = 8787
+  force_https = true
+  # The demo parks an agent on a denial for ~50s waiting for a human to click.
+  # A machine that suspended mid-wait would drop that connection, so keep one warm.
+  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "15s"
+    method = "GET"
+    path = "/health"
+
+# Encrypted blobs. Without this the manifest vanishes on every deploy and the
+# project has to be re-seeded, minting a new project id each time.
+[[mounts]]
+  source = "promptshield_data"
+  destination = "/data"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

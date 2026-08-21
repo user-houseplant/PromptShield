@@ -1,7 +1,8 @@
-# The gatekeeper service on Render.
+# PromptShield on Render: the gatekeeper API and the dashboard.
 #
 # Not Railway: *.up.railway.app is blocked on Jio, which would break the dashboard
-# for a large share of Indian visitors, not just for the maintainers.
+# for a large share of Indian visitors, not just for the maintainers. Keeping both
+# services on one host also means one domain to verify against that network.
 #
 # Free instances have no persistent disk and spin down after ~15 minutes idle, so
 # storage is IPFS (Pinata) rather than local. See STORAGE_BACKEND below.
@@ -75,3 +76,23 @@ services:
         sync: false
 
       # Do NOT set GATEKEEPER_PORT. Render injects PORT and server.ts prefers it.
+
+  # ---------------------------------------------------------------------------
+  # The dashboard. A static site, not a web service: the app is fully
+  # prerendered (output: 'export'), so there is nothing to run. Static sites also
+  # never spin down, so the UI loads instantly even while the gatekeeper is cold.
+  - type: web
+    name: promptshield-web
+    runtime: static
+    buildCommand: cd web && npm install && npm run build
+    staticPublishPath: web/out
+
+    envVars:
+      # Inlined at BUILD time by web/next.config.mjs — changing this needs a
+      # redeploy, not just a restart. No trailing slash.
+      - key: NEXT_PUBLIC_GATEKEEPER_URL
+        value: https://promptshield-gatekeeper.onrender.com
+      - key: NEXT_PUBLIC_POLICY_REGISTRY_ADDRESS
+        value: "0x69e81b44cf74708d75bd20d6495eae8b76fee363"
+      # The project id is NOT set here on purpose: the dashboard reads it from
+      # the gatekeeper's /config at runtime, so re-seeding does not need a rebuild.
