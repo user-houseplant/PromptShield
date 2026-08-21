@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   useAccount,
   useConnect,
@@ -9,12 +9,11 @@ import {
   useSignMessage,
   useWriteContract,
   usePublicClient,
-  useWatchContractEvent,
   useSwitchChain,
 } from 'wagmi';
 import { arbitrumSepolia } from 'wagmi/chains';
 import { useWaitForTransactionReceipt } from 'wagmi';
-import type { Address, Hex } from 'viem';
+import type { Address, GetContractEventsReturnType, Hex } from 'viem';
 import {
   REGISTRY,
   REGISTRY_ABI,
@@ -26,12 +25,15 @@ import {
   type AccessRequest,
   type ProjectFile,
 } from '@/lib/chain';
+import { useEventTail } from '@/lib/useEventTail';
 import { Ledger } from './Ledger';
 import { Requests } from './Requests';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ArrowRightCircle, Zap, LockKeyhole, Fingerprint, Menu, X, BookOpen, HelpCircle, Shield, FileText, Activity } from 'lucide-react';
 
 const short = (v?: string, head = 6, tail = 4) => (v ? `${v.slice(0, head)}…${v.slice(-tail)}` : '');
+
+type RevokedLogs = GetContractEventsReturnType<typeof REGISTRY_ABI, 'PermissionRevoked'>;
 
 export default function Home() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -106,33 +108,24 @@ export default function Home() {
   const [revokedGrants, setRevokedGrants] = useState<Set<string>>(new Set());
   const markRevoked = (id: Hex) => setRevokedGrants((prev) => new Set(prev).add(id.toLowerCase()));
 
-  useEffect(() => {
-    if (!publicClient || !projectId || !registryAddress) return;
-    let cancelled = false;
-    (async () => {
-      const latest = await publicClient.getBlockNumber();
-      const logs = await publicClient.getContractEvents({
-        address: registryAddress,
-        abi: REGISTRY_ABI,
-        eventName: 'PermissionRevoked',
-        args: { project_id: projectId },
-        fromBlock: latest > 90_000n ? latest - 90_000n : 0n,
-      });
-      if (cancelled) return;
-      setRevokedGrants(new Set(logs.map((l) => (l.args.grant_id as Hex).toLowerCase())));
-    })().catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [publicClient, projectId, registryAddress]);
+  // Backfill and live tail in one: revocations only ever get added to the set, so a
+  // repeated or empty read is a no-op rather than something that could un-revoke a grant.
+  const onRevoked = useCallback((logs: RevokedLogs) => {
+    if (!logs.length) return;
+    setRevokedGrants((prev) => {
+      const next = new Set(prev);
+      logs.forEach((l) => next.add((l.args.grant_id as Hex).toLowerCase()));
+      return next;
+    });
+  }, []);
 
-  useWatchContractEvent({
+  useEventTail({
     address: registryAddress,
     abi: REGISTRY_ABI,
     eventName: 'PermissionRevoked',
-    args: { project_id: projectId ?? undefined },
-    enabled: !!projectId && !!registryAddress,
-    onLogs: (logs) => logs.forEach((l) => markRevoked(l.args.grant_id as Hex)),
+    args: projectId ? { project_id: projectId } : undefined,
+    enabled: !!projectId,
+    onLogs: onRevoked,
   });
 
   const isRevoked = !!activeGrant && revokedGrants.has(activeGrant.toLowerCase());
@@ -1025,7 +1018,7 @@ export default function Home() {
 
           {/* Full-width On-Chain Audit Ledger (Span 12) */}
           <div id="ledger" className="lg:col-span-12">
-            <Ledger files={files} projectId={projectId} />
+            <Ledger files={files} projectId={projectId} registry={registryAddress} />
           </div>
         </div>
       </section>

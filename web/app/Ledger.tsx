@@ -1,10 +1,12 @@
 'use client';
 
-import { useEffect, useRef, useState, useMemo } from 'react';
-import { usePublicClient, useWatchContractEvent } from 'wagmi';
-import type { Hex } from 'viem';
-import { REGISTRY, REGISTRY_ABI, explorer, type ProjectFile } from '@/lib/chain';
+import { useCallback, useRef, useState, useMemo } from 'react';
+import type { Address, GetContractEventsReturnType, Hex } from 'viem';
+import { REGISTRY_ABI, explorer, type ProjectFile } from '@/lib/chain';
+import { useEventTail } from '@/lib/useEventTail';
 import { motion } from 'framer-motion';
+
+type AccessLogs = GetContractEventsReturnType<typeof REGISTRY_ABI, 'AccessRequested'>;
 
 export interface Decision {
   key: string;
@@ -16,8 +18,15 @@ export interface Decision {
   fresh: boolean;
 }
 
-export function Ledger({ files, projectId }: { files: ProjectFile[]; projectId: Hex | null }) {
-  const publicClient = usePublicClient();
+export function Ledger({
+  files,
+  projectId,
+  registry,
+}: {
+  files: ProjectFile[];
+  projectId: Hex | null;
+  registry: Address;
+}) {
   const [decisions, setDecisions] = useState<Decision[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [filter, setFilter] = useState<'all' | 'allow' | 'deny'>('all');
@@ -34,57 +43,38 @@ export function Ledger({ files, projectId }: { files: ProjectFile[]; projectId: 
     setDecisions((prev) => [...fresh, ...prev].sort((a, b) => b.timestamp - a.timestamp).slice(0, 60));
   };
 
-  useEffect(() => {
-    if (!publicClient || !projectId) return;
-    let cancelled = false;
-    (async () => {
-      const latest = await publicClient.getBlockNumber();
-      const logs = await publicClient.getContractEvents({
-        address: REGISTRY,
-        abi: REGISTRY_ABI,
-        eventName: 'AccessRequested',
-        args: { project_id: projectId },
-        fromBlock: latest > 90_000n ? latest - 90_000n : 0n,
-      });
-      if (cancelled) return;
-      add(
-        logs.map((l) => ({
-          key: `${l.transactionHash}-${l.logIndex}`,
-          allowed: l.args.allowed as boolean,
-          fileId: l.args.file_id as Hex,
-          agent: l.args.agent as string,
-          timestamp: Number(l.args.timestamp),
-          txHash: l.transactionHash!,
-          fresh: false,
-        })),
-      );
-    })().catch((e) => {
-      if (!cancelled) setLoadError((e as Error).message.split('\n')[0]);
-      console.error('[ledger] backfill failed', e);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [publicClient, projectId]);
+  const onLogs = useCallback((logs: AccessLogs, initial: boolean) => {
+    add(
+      logs.map((l) => ({
+        key: `${l.transactionHash}-${l.logIndex}`,
+        allowed: l.args.allowed as boolean,
+        fileId: l.args.file_id as Hex,
+        agent: l.args.agent as string,
+        timestamp: Number(l.args.timestamp),
+        txHash: l.transactionHash!,
+        fresh: !initial,
+      })),
+    );
+    setLoadError(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  useWatchContractEvent({
-    address: REGISTRY,
+  // A tick that fails is not fatal — the next one re-reads the same range — so an error
+  // only takes over the panel while there is nothing to show. Once rows are on screen, a
+  // rate-limited poll should not blank them out.
+  const onError = useCallback((e: Error) => {
+    console.error('[ledger] read failed', e);
+    if (!seen.current.size) setLoadError(e.message.split('\n')[0]);
+  }, []);
+
+  useEventTail({
+    address: registry,
     abi: REGISTRY_ABI,
     eventName: 'AccessRequested',
-    args: { project_id: projectId ?? undefined },
+    args: projectId ? { project_id: projectId } : undefined,
     enabled: !!projectId,
-    onLogs: (logs) =>
-      add(
-        logs.map((l) => ({
-          key: `${l.transactionHash}-${l.logIndex}`,
-          allowed: l.args.allowed as boolean,
-          fileId: l.args.file_id as Hex,
-          agent: l.args.agent as string,
-          timestamp: Number(l.args.timestamp),
-          txHash: l.transactionHash!,
-          fresh: true,
-        })),
-      ),
+    onLogs,
+    onError,
   });
 
   const deniedCount = decisions.filter((d) => !d.allowed).length;
