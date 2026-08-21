@@ -134,6 +134,30 @@ rebuild.
 
 That static site's URL is the live link.
 
+### If the page renders blank
+
+Symptom: `index.html` loads with the right `<title>`, but nothing paints and there is
+no visible error.
+
+Cause: Render reuses the build directory between deploys and Next.js does not clear
+`out/` itself. A rebuild writes a fresh `index.html` referencing chunk hashes that the
+incremental build never re-emitted, so those chunks 404 and React never mounts.
+Typically triggered by deploying once, setting the env vars, then redeploying.
+
+Diagnose by listing the scripts `index.html` asks for and checking each one:
+
+```bash
+BASE=https://<your-site>.onrender.com
+curl -s "$BASE/" -o /tmp/live.html
+for p in $(grep -o 'src="[^"]*\.js"' /tmp/live.html | sed 's/src="//;s/"//'); do
+  printf "%-60s " "$p"; curl -s -o /dev/null -w "%{http_code}\n" "$BASE$p"
+done
+```
+
+Any 404 confirms it — a missing `app/layout-*.js` in particular guarantees a blank
+page. Fix with the `rm -rf .next out` in the build command above, plus
+**Settings → Clear build cache & deploy**. A plain redeploy reuses the bad cache.
+
 ### If you prefer Vercel
 
 It works identically — import the repo, set **Root Directory** to `web`, and add the

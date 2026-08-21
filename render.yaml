@@ -84,7 +84,11 @@ services:
   - type: web
     name: promptshield-web
     runtime: static
-    buildCommand: cd web && npm install && npm run build
+    # `rm -rf` is not paranoia. Render reuses the build directory between deploys,
+    # and Next.js does not clear out/ itself: a rebuild then writes a fresh
+    # index.html referencing chunk hashes the incremental build never re-emitted.
+    # The chunks 404, React never mounts, and you get a blank page with no error.
+    buildCommand: cd web && rm -rf .next out && npm install && npm run build
     staticPublishPath: web/out
 
     envVars:
