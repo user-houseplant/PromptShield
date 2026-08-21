@@ -57,6 +57,10 @@ export default function Home() {
   const [projectId, setProjectId] = useState<Hex | null>(null);
   const [minutes, setMinutes] = useState(10);
   const [error, setError] = useState<string | null>(null);
+  /** Seconds spent waiting on a sleeping gatekeeper, or null once it answers. */
+  const [wakingFor, setWakingFor] = useState<number | null>(null);
+  /** Brief confirmation shown after a wait, so the visitor knows they can start. */
+  const [readyFlash, setReadyFlash] = useState(false);
   const [unlocking, setUnlocking] = useState(false);
   const [expiresAt, setExpiresAt] = useState<number | null>(null);
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
@@ -76,13 +80,61 @@ export default function Home() {
   }
 
   useEffect(() => {
-    fetchConfig()
-      .then((cfg) => {
+    /**
+     * The gatekeeper sleeps on Render's free tier and takes ~50s to wake. A single
+     * failed call would put a red error on screen for a visitor whose only mistake
+     * was arriving first, so keep retrying and say what is happening instead.
+     */
+    let cancelled = false;
+    const startedAt = Date.now();
+    const GIVE_UP_MS = 120_000;
+
+    // The clock starts before the first call, not after it fails. A sleeping Render
+    // instance holds the connection open while it boots rather than refusing it, so
+    // the common case is one slow fetch — not an error to retry. Waiting for a
+    // rejection before showing anything would leave the screen silent for ~50s,
+    // which is the exact problem this is here to solve.
+    setWakingFor(0);
+    const tick = setInterval(() => {
+      if (!cancelled) setWakingFor(Math.round((Date.now() - startedAt) / 1000));
+    }, 1000);
+
+    const settle = () => {
+      clearInterval(tick);
+      setWakingFor(null);
+    };
+
+    const attempt = async () => {
+      try {
+        const cfg = await fetchConfig();
+        if (cancelled) return;
         setProjectId(cfg.projectId);
         setAgent((a) => a || cfg.demoAgent || '');
         if (cfg.registry) setRegistryAddress(cfg.registry);
-      })
-      .catch((e) => setError((e as Error).message));
+        settle();
+        setError(null);
+        // Tell the visitor the wait is over, but only if there was one worth naming.
+        if (Date.now() - startedAt > 3000) {
+          setReadyFlash(true);
+          setTimeout(() => setReadyFlash(false), 6000);
+        }
+      } catch (e) {
+        if (cancelled) return;
+        // Reached only if the connection is refused outright — a boot that overran
+        // Render's proxy, or a genuinely down service. Retry until we give up.
+        if (Date.now() - startedAt < GIVE_UP_MS) {
+          setTimeout(attempt, 3000);
+        } else {
+          settle();
+          setError((e as Error).message);
+        }
+      }
+    };
+    attempt();
+    return () => {
+      cancelled = true;
+      clearInterval(tick);
+    };
   }, []);
 
   const { data: owner } = useReadContract({
@@ -744,6 +796,26 @@ export default function Home() {
             Enforced on Arbitrum Sepolia (Chain ID 421614)
           </p>
         </div>
+
+        {/* Waking banner. Deliberately not styled as an error: nothing is wrong,
+            the free-tier service is just cold and the wait is finite. */}
+        {wakingFor !== null && (
+          <div className="mb-6 flex items-center gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 font-mono text-[12px] font-semibold text-amber-900 shadow-sm">
+            <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-amber-700 border-t-transparent" />
+            <span>
+              {/* Elapsed, never a countdown: the wake time is not knowable up front,
+                  and a countdown that overruns reads as broken. */}
+              Starting the gatekeeper — free hosting sleeps when idle.{' '}
+              <strong>{wakingFor}s</strong> elapsed, usually ready within 50s.
+            </span>
+          </div>
+        )}
+
+        {readyFlash && (
+          <div className="mb-6 flex items-center gap-3 rounded-2xl border border-emerald-300 bg-emerald-50 p-4 font-mono text-[12px] font-semibold text-emerald-900 shadow-sm">
+            <span>✅ Gatekeeper is live — connect your wallet and unlock the file list.</span>
+          </div>
+        )}
 
         {/* Alert Banner */}
         {error && (

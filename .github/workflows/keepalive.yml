@@ -1,0 +1,36 @@
+# Keeps the gatekeeper awake.
+#
+# Render's free tier spins a web service down after ~15 minutes idle, and waking it
+# takes ~50s. A visitor arriving cold would watch the dashboard sit empty for most of
+# a minute. Pinging /health every 10 minutes keeps it resident.
+#
+# This fits the free allowance: 750 instance-hours a month covers one always-on
+# service (~744h), and the static site consumes none of it.
+#
+# Note: GitHub disables scheduled workflows on repos with no commits for 60 days.
+# If the demo goes quiet and later feels slow again, check that this is still enabled.
+
+name: keepalive
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping the gatekeeper
+        run: |
+          URL=https://promptshield-gatekeeper.onrender.com/health
+          # A cold start can take ~50s, so allow well past that before calling it dead.
+          code=$(curl -s -o /tmp/body.json -w '%{http_code}' --max-time 120 "$URL")
+          echo "HTTP $code"
+          cat /tmp/body.json || true
+          echo
+          if [ "$code" != "200" ]; then
+            echo "::warning::gatekeeper returned $code"
+          fi
+          # Never fail the job: a transient blip must not spam the repo with red runs.
+          exit 0
