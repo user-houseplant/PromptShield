@@ -1,0 +1,77 @@
+# The gatekeeper service on Render.
+#
+# Not Railway: *.up.railway.app is blocked on Jio, which would break the dashboard
+# for a large share of Indian visitors, not just for the maintainers.
+#
+# Free instances have no persistent disk and spin down after ~15 minutes idle, so
+# storage is IPFS (Pinata) rather than local. See STORAGE_BACKEND below.
+
+services:
+  - type: web
+    name: promptshield-gatekeeper
+    runtime: docker
+    # Build context is the REPO ROOT, not gatekeeper/: server.ts imports
+    # ../../chain/src/audit.js, so chain/src must be in the image.
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    region: singapore
+    plan: free
+    healthCheckPath: /health
+
+    envVars:
+      # ---- storage -------------------------------------------------------
+      # A free instance has no disk, so blobs cannot live locally: a spin-down
+      # would wipe them and every file read would fail with ENOENT while the
+      # manifest CID still sits on-chain pointing at nothing.
+      - key: STORAGE_BACKEND
+        value: ipfs
+      # Pinata's shared gateway 404s and public gateways time out; the dedicated
+      # one serves our pins in about a second. Verified before deploying.
+      - key: IPFS_GATEWAY_URL
+        value: https://indigo-impossible-harrier-474.mypinata.cloud/ipfs/
+      # Ephemeral here, which is fine — it is only a cache now, refilled from the
+      # gateway after each cold start.
+      - key: IPFS_CACHE_DIR
+        value: /data/store
+
+      # ---- chain ---------------------------------------------------------
+      - key: ARB_SEPOLIA_RPC_URL
+        value: https://arbitrum-sepolia.drpc.org
+      - key: POLICY_REGISTRY_ADDRESS
+        value: "0x69e81b44cf74708d75bd20d6495eae8b76fee363"
+
+      # ---- behaviour -----------------------------------------------------
+      - key: ASK_ON_DENY
+        value: "true"
+      - key: REQUEST_WAIT_SECONDS
+        value: "50"
+      - key: REQUEST_TTL_SECONDS
+        value: "300"
+      - key: DENY_COOLDOWN_SECONDS
+        value: "180"
+      - key: SESSION_TTL_SECONDS
+        value: "900"
+      - key: MAX_SESSION_SECONDS
+        value: "43200"
+      - key: NONCE_TTL_SECONDS
+        value: "300"
+
+      # ---- secrets: set in the dashboard, never committed -----------------
+      # sync:false means Render prompts for these instead of reading them here.
+      - key: PINATA_JWT
+        sync: false
+      - key: MASTER_KEY
+        sync: false
+      - key: RELAYER_PRIVATE_KEY
+        sync: false
+      - key: DEPLOYER_PRIVATE_KEY
+        sync: false
+      - key: DEMO_AGENT_PRIVATE_KEY
+        sync: false
+      - key: DEMO_AGENT_ADDRESS
+        sync: false
+      # Set only AFTER seeding on the host — seeding mints a new project id.
+      - key: PROMPTSHIELD_PROJECT_ID
+        sync: false
+
+      # Do NOT set GATEKEEPER_PORT. Render injects PORT and server.ts prefers it.

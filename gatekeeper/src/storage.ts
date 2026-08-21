@@ -37,11 +37,28 @@ export class LocalStorage implements Storage {
   readonly kind = 'local';
   constructor(private readonly dir: string) {}
 
+  /** Where this store writes. Needed by caches that key by something else. */
+  get directory() {
+    return this.dir;
+  }
+
   private path(cid: string) {
     // CIDs are hex digests we produced, but this is a filesystem path — reject
     // anything that isn't a bare hex string rather than trusting the caller.
     if (!/^[0-9a-f]{64}$/.test(cid)) throw new Error(`malformed local cid: ${cid}`);
     return join(this.dir, cid);
+  }
+
+  /**
+   * Read by name, skipping the content-address check.
+   *
+   * Only for the IPFS cache, whose entries are keyed by a hash of the *CID* rather
+   * than a hash of the content — so `get`'s check compares two unrelated digests and
+   * can never pass. Tampering is still caught: these bytes are AES-GCM ciphertext and
+   * decryption fails if they changed.
+   */
+  async getUnverified(name: string): Promise<Buffer> {
+    return readFile(this.path(name));
   }
 
   async put(bytes: Buffer): Promise<string> {
@@ -105,7 +122,10 @@ export class IpfsStorage implements Storage {
 
   private async cacheRead(cid: string): Promise<Buffer | null> {
     try {
-      return await this.cache.get(this.cacheKey(cid));
+      // Deliberately NOT cache.get: that verifies sha256(content) against the
+      // filename, and this cache names files after the CID instead. Routing through
+      // it made every cached read throw and silently fall through to the network.
+      return await this.cache.getUnverified(this.cacheKey(cid));
     } catch {
       return null;
     }
@@ -114,7 +134,7 @@ export class IpfsStorage implements Storage {
   private async cacheWrite(cid: string, bytes: Buffer): Promise<void> {
     // Best-effort: a cache failure must never fail the actual operation.
     try {
-      const dir = (this.cache as unknown as { dir: string }).dir;
+      const dir = this.cache.directory;
       await mkdir(dir, { recursive: true });
       await writeFile(join(dir, this.cacheKey(cid)), bytes);
     } catch {
