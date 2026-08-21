@@ -77,7 +77,10 @@ A small service used to demonstrate PromptShield.
 
 /** Persists a value into .env, replacing any existing line for that key. */
 async function setEnv(key: string, value: string) {
-  const current = await readFile(ENV_PATH, 'utf8');
+  // On a deployed host there is no .env — the platform injects the environment
+  // directly — so a missing file is an empty one, not a failure. Without this,
+  // seeding on a host dies here before it registers anything.
+  const current = await readFile(ENV_PATH, 'utf8').catch(() => '');
   const line = `${key}=${value}`;
   const next = new RegExp(`^${key}=.*$`, 'm').test(current)
     ? current.replace(new RegExp(`^${key}=.*$`, 'm'), line)

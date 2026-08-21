@@ -36,7 +36,9 @@ import { RequestQueue, awaitVerdict } from './requests.js';
 import { makeStorage } from './storage.js';
 import { masterKeyFromHex } from './crypto.js';
 
-const PORT = Number(process.env.GATEKEEPER_PORT ?? 8787);
+// Railway and Render inject PORT and route public traffic to it. GATEKEEPER_PORT
+// stays the local default, so the demo runbook's `npm run serve` is unchanged.
+const PORT = Number(process.env.PORT ?? process.env.GATEKEEPER_PORT ?? 8787);
 const RPC = process.env.ARB_SEPOLIA_RPC_URL || 'https://sepolia-rollup.arbitrum.io/rpc';
 /** Set false to restore the old behaviour: a denial ends the call immediately. */
 const ASK_ON_DENY = process.env.ASK_ON_DENY !== 'false';

@@ -1,0 +1,17 @@
+**/node_modules
+**/.next
+**/target
+**/dist
+.cache
+.git
+web
+mcp
+contracts
+docs
+vscode-extension
+.vscode
+**/.DS_Store
+*.mp4
+*.tex
+.env
+.env.local
